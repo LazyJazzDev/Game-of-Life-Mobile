@@ -241,8 +241,10 @@ void GameOfLife::CustomOnUpdate() {
       speed_toggle_button_->SpeedLevel(), [this] {
         if (tiled_enabled_)
           ++pending_steps_;
-        else
+        else {
           update_step(cell_grid_width_, cell_grid_height_, cell_grid_.data(), boundary_button_->Mode());
+          ++simulation_steps_;
+        }
       });
 
   // Synchronize after stepping so the new generation is visible in this frame.
@@ -958,9 +960,11 @@ bool GameOfLife::PrepareScene(rhi::ICommandContext *commands) {
     if (!tiled_life_.Toggle(commands, cell.x, cell.y))
       return false;
   pending_toggles_.clear();
-  for (uint32_t i = 0; i < pending_steps_; ++i)
+  for (uint32_t i = 0; i < pending_steps_; ++i) {
     if (!tiled_life_.Step(commands, boundary_button_->Mode() == BoundaryMode::kPeriodic))
       return false;
+    ++simulation_steps_;
+  }
   pending_steps_ = 0;
   if (agent_preview_active_ && !agent_preview_pending_.empty()) {
     if (!agent_preview_->Upload(commands, agent_preview_pending_))
@@ -1083,7 +1087,7 @@ double GameOfLife::NextFrameDelay() const {
 
 GameOfLife::AgentState GameOfLife::GetAgentState() const {
   return {pause_play_button_->IsPlaying(), speed_toggle_button_->SpeedLevel(),
-          boundary_button_->Mode() == BoundaryMode::kPeriodic, grid_view_.zoom};
+          boundary_button_->Mode() == BoundaryMode::kPeriodic, grid_view_.zoom, simulation_steps_};
 }
 
 bool GameOfLife::AgentControl(const std::string &action, double value, double x, double y) {

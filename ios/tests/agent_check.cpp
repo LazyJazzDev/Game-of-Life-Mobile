@@ -32,7 +32,16 @@ int main(int argc, char **argv) {
   run(R"({"action":"edit","cells":[[1000,1000,0],[1001,1000,0],[1002,1000,0],[1000,1001,1],[1001,1001,1],[1002,1001,1],[1000,1002,0],[1001,1002,0],[1002,1002,0]]})");
   // Explicit set is idempotent, unlike Toggle.
   run(R"({"action":"edit","cells":[[1001,1001,1]]})");
+  auto simulation_steps = [&] {
+    rapidjson::Document state;
+    const auto result = run(R"({"action":"state"})");
+    state.Parse(result.c_str());
+    return state["simulation_steps"].GetUint64();
+  };
+  const auto steps_before = simulation_steps();
   run(R"({"action":"step","value":1})");
+  if (simulation_steps() != steps_before + 1)
+    return 60;
   auto result = run(R"({"action":"read","x":1000,"y":1000,"width":3,"height":3})");
   rapidjson::Document d;
   d.Parse(result.c_str());

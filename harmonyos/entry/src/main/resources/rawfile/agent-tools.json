@@ -3,7 +3,7 @@
     "type": "function",
     "function": {
       "name": "canvas_state",
-      "description": "Read current canvas state. Coordinates have center origin, x right and y down.",
+      "description": "Read current canvas state. Coordinates have center origin, x right and y down. simulation_steps is the monotonic main-canvas generation count for this app session (not a saved-file generation number; research previews do not advance it). Measure before/after differences to track actual simulation progress instead of guessing elapsed generations from wall time. Editing or replacing cells does not reset this session counter.",
       "parameters": {
         "type": "object",
         "properties": {

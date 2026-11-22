@@ -40,6 +40,7 @@ class GameOfLife : public Application {
     int speed;
     bool periodic;
     float zoom;
+    uint64_t simulation_steps;
   };
 
   AgentState GetAgentState() const;
@@ -215,6 +216,7 @@ class GameOfLife : public Application {
   GridView agent_main_view_;
   std::vector<uint32_t> agent_preview_pending_;
   uint32_t pending_steps_{};
+  uint64_t simulation_steps_{};
   int pending_fill_{-1};
   std::vector<glm::uvec2> pending_toggles_;
   std::vector<uint32_t> pending_pattern_;

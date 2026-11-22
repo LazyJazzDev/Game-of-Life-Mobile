@@ -167,6 +167,8 @@ inline std::string Execute(life_demo::GameOfLife &game,
     w.Bool(s.periodic);
     w.Key("zoom");
     w.Double(s.zoom);
+    w.Key("simulation_steps");
+    w.Uint64(s.simulation_steps);
     w.Key("world_size");
     w.Int(16384);
     w.Key("coordinate_system");
