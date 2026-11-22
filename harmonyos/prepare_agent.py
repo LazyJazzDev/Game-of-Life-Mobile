@@ -19,7 +19,7 @@ if not key.is_file():
     raise SystemExit('Missing local Agent credential file')
 shutil.copy2(key, out / 'AgentCredential.key')
 (out / 'research.html').write_text('''<!doctype html><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https://cdn.jsdelivr.net; worker-src blob:; connect-src https://cdn.jsdelivr.net">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https://cdn.jsdelivr.net https://unpkg.com; worker-src blob:; connect-src https://cdn.jsdelivr.net https://unpkg.com">
 <script>''' + (out / 'agent-preview.js').read_text() + '\n' + (out / 'agent-research.js').read_text() + '''
 window.startResearch = function(id, code, documents, engine, language) {
   runResearch(code, documents, engine, language, frame => researchBridge.preview(id, JSON.stringify(frame))).then(value => {

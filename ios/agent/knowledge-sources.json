@@ -74,6 +74,12 @@
       "url": "https://github.com/thomasdunn/cellular-automata-patterns",
       "repository_api": "https://api.github.com/repos/thomasdunn/cellular-automata-patterns",
       "tree_api": "https://api.github.com/repos/thomasdunn/cellular-automata-patterns/git/trees/HEAD?recursive=1"
+    },
+    {
+      "title": "Conway Game of Life reference implementation and pattern collection",
+      "url": "https://github.com/Ale-Newport/Conway_GameOfLife",
+      "repository_api": "https://api.github.com/repos/Ale-Newport/Conway_GameOfLife",
+      "tree_api": "https://api.github.com/repos/Ale-Newport/Conway_GameOfLife/git/trees/HEAD?recursive=1"
     }
   ]
 }

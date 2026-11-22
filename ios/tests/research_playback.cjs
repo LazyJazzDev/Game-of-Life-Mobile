@@ -5,11 +5,11 @@ let now=0,sequence=0;const timers=new Map(),sources=new Map();
 const setTimeout=(fn,ms)=>{const id=++sequence;timers.set(id,{fn,at:now+ms});return id;};
 const clearTimeout=id=>timers.delete(id);
 class Blob {constructor(parts){this.source=parts.join('');}}
-let stallPhase=null;
+let stallPhase=null,attempts=[];
 class Worker {
   constructor(url){const self={postMessage:data=>this.onmessage?.({data})};this.self=self;
     this.context=vm.createContext({self,console:{...console},Date:{now:()=>now}});vm.runInContext(sources.get(url),this.context);}
-  postMessage(data){if(stallPhase==='worker_error'){this.onerror?.({});return;}if(stallPhase==='delayed_execution'){setTimeout(()=>this.onmessage?.({data:{phase:'execution'}}),50000);return;}if(stallPhase){this.onmessage?.({data:{phase:stallPhase}});return;}this.self.onmessage({data});}
+  postMessage(data){attempts.push(data.runtimeURL);if(stallPhase==='fallback_success' && data.runtimeURL.includes('unpkg')){this.onmessage?.({data:{phase:'execution'}});this.onmessage?.({data:{ok:true,value:{done:true}}});return;}if(stallPhase==='worker_error'){this.onerror?.({});return;}if(stallPhase==='delayed_execution'){setTimeout(()=>this.onmessage?.({data:{phase:'execution'}}),50000);return;}if(stallPhase){this.onmessage?.({data:{phase:stallPhase==='fallback_success'?'runtime_initialization':stallPhase}});return;}this.self.onmessage({data});}
   terminate(){}
 }
 const context=vm.createContext({console,Blob,Worker,setTimeout,clearTimeout,
@@ -40,16 +40,26 @@ async function drain(){while(timers.size){const [id,t]=[...timers].sort((a,b)=>a
   await drain();assert.equal((await many).ok,true);
   assert.ok(frames.length<=13);assert.equal(frames.at(-1).generation,16);
   for(const phase of ['runtime_initialization','execution']) {
-    stallPhase=phase;
+    stallPhase=phase;attempts=[];
     const stalled=vm.runInContext('runResearch("result = {}",{},engine,"python",receive)',context);
     await drain();const failure=await stalled;
     assert.equal(failure.error,phase==='runtime_initialization'?'runtime_initialization_timeout':'execution_timeout');
     assert.equal(failure.phase,phase);assert.ok(failure.next_action.length>0);
+    assert.equal(attempts.length,phase==='runtime_initialization'?2:1,'never replay user code after execution begins');
   }
   stallPhase='delayed_execution';const started=now;
   const delayed=vm.runInContext('runResearch("result = {}",{},engine,"python",receive)',context);
   await drain();assert.equal((await delayed).error,'execution_timeout');
   assert.equal(now-started,110000,'runtime initialization must not consume execution budget');
+  stallPhase='fallback_success';attempts=[];
+  const fallback=vm.runInContext('runResearch("result = {}",{},engine,"python",receive)',context);
+  await drain();const recovered=await fallback;assert.equal(recovered.ok,true);assert.equal(recovered.runtime_sources_tried,2);
+  assert.ok(attempts[0].includes('jsdelivr'));assert.ok(attempts[1].includes('unpkg'));
+  stallPhase='runtime_initialization';attempts=[];
+  const cancelledStartup=vm.runInContext('runResearch("result = {}",{},engine,"python",receive)',context);
+  vm.runInContext('cancelResearchRuns()',context);await drain();
+  assert.equal((await cancelledStartup).error,'cancelled');assert.equal(attempts.length,1);
+  assert.equal(timers.size,0,'cancelled startup cannot schedule a fallback');
   stallPhase='worker_error';
   const crashed=vm.runInContext('runResearch("return {}",{},engine,"javascript",receive)',context);
   await drain();assert.equal((await crashed).error,'research_worker_failed');

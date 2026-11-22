@@ -20,8 +20,8 @@ return await new Promise((resolve,reject)=>{
     if(e.data.language==='python') {
       self.postMessage({phase:'runtime_initialization'});
       self.fetch=originalFetch; self.importScripts=originalImport;
-      importScripts('https://cdn.jsdelivr.net/pyodide/v0.27.7/full/pyodide.js');
-      const py=await loadPyodide({indexURL:'https://cdn.jsdelivr.net/pyodide/v0.27.7/full/'});
+      importScripts(e.data.runtimeURL+'pyodide.js');
+      const py=await loadPyodide({indexURL:e.data.runtimeURL});
       self.fetch=undefined; self.importScripts=undefined;
       py.setStdout({batched:emitLog});py.setStderr({batched:emitLog});
       py.globals.set('documents',py.toPy(e.data.documents));
@@ -60,20 +60,30 @@ return await new Promise((resolve,reject)=>{
   } catch(err){const error=String(err).slice(0,8000),failure={ok:false,error};
     if(!error.startsWith('PythonError:'))failure.stack=String(err.stack||'').split(String.fromCharCode(10)).slice(0,8).join(String.fromCharCode(10));
     self.postMessage(failure);}}`;
-  const url=URL.createObjectURL(new Blob([source],{type:'text/javascript'}));
-  const worker=new Worker(url);
+  // Only initialization can be retried: user code has not started yet. Use a
+  // fresh worker so a partially loaded interpreter cannot leak across sources.
+  const runtimeURLs=['https://cdn.jsdelivr.net/pyodide/v0.27.7/full/','https://unpkg.com/pyodide@0.27.7/'];
+  let runtimeIndex=0,url,worker;
   const stop=()=>{worker.terminate();URL.revokeObjectURL(url);};
   let output='',settled=false,result=null,playbackTimer=null;
   let phase=language==='python'?'runtime_initialization':'execution';
   const frames=[];let queuedBytes=0;
   const finish=value=>{
     if(settled)return;settled=true;clearTimeout(timer);clearTimeout(playbackTimer);
-    frames.length=0;stop();globalThis.agentResearchRuns.delete(cancel);resolve({...value,output});
+    frames.length=0;stop();globalThis.agentResearchRuns.delete(cancel);resolve({...value,output,...(language==='python'?{runtime_sources_tried:runtimeIndex+1}:{})});
   };
   const cancel=()=>finish({ok:false,error:'cancelled'});
   globalThis.agentResearchRuns.add(cancel);
-  const timeout=()=>finish({ok:false,error:phase==='runtime_initialization'?'runtime_initialization_timeout':'execution_timeout',phase,
-    next_action:phase==='runtime_initialization'?'The Python runtime did not finish loading; your code has not started. Retry later or use JavaScript for a small independent check, rather than rewriting correct Python code.':'Split the computation into smaller measured steps and inspect partial output.'});
+  const retryInitialization=()=>{
+    if(settled || phase!=='runtime_initialization' || runtimeIndex+1>=runtimeURLs.length)return false;
+    clearTimeout(timer);stop();runtimeIndex++;timer=setTimeout(timeout,60000);startWorker();return true;
+  };
+  const timeout=()=>{
+    if(retryInitialization())return;
+    finish({ok:false,error:phase==='runtime_initialization'?'runtime_initialization_timeout':'execution_timeout',phase,
+    next_action:phase==='runtime_initialization'?'The Python runtime did not finish loading; your code has not started. Retry later or use JavaScript for a small independent check, rather than rewriting correct Python code.':'Split the computation into smaller measured steps and inspect partial output.',
+    runtime_sources_tried:language==='python'?runtimeIndex+1:0});
+  };
   let timer=setTimeout(timeout,60000);
   // The worker may finish in milliseconds. Drain exact snapshots at a visible
   // cadence before returning its result, so the next tool cannot erase them.
@@ -86,7 +96,12 @@ return await new Promise((resolve,reject)=>{
       playbackTimer=setTimeout(play,300);
     }else if(result)finish(result);
   };
+  const startWorker=()=>{
+  url=URL.createObjectURL(new Blob([source],{type:'text/javascript'}));
+  worker=new Worker(url);
+  const activeWorker=worker;
   worker.onmessage=e=>{
+    if(activeWorker!==worker)return;
     if(settled)return;
     if(e.data.phase){
       if(phase==='runtime_initialization' && e.data.phase==='execution'){clearTimeout(timer);timer=setTimeout(timeout,60000);}
@@ -102,12 +117,15 @@ return await new Promise((resolve,reject)=>{
       return;
     }
     if(typeof e.data.log==='string'){output=(output+e.data.log+String.fromCharCode(10)).slice(-16000);return;}
+    if(!e.data.ok && retryInitialization())return;
     clearTimeout(timer);stop();result=e.data;
     if(!result.ok){finish(result);return;}
     if(playbackTimer===null)play();
   };
-  worker.onerror=e=>finish({ok:false,error:String(e.message||'research_worker_failed'),phase,
-    next_action:'The disposable worker failed. Retry a small script to check runtime health before changing the algorithm.'});
-  worker.postMessage({code,documents,language});
+  worker.onerror=e=>{if(activeWorker!==worker || retryInitialization())return;finish({ok:false,error:String(e.message||'research_worker_failed'),phase,
+    next_action:'The disposable worker failed. Retry a small script to check runtime health before changing the algorithm.'});};
+  worker.postMessage({code,documents,language,runtimeURL:runtimeURLs[runtimeIndex]});
+  };
+  startWorker();
 });
 }

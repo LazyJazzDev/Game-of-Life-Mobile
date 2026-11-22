@@ -11,3 +11,5 @@ For Python environment isolation on iOS, `LONGMARCH_RESEARCH_SELFTEST` runs supp
 Screen auto-lock is disabled only during a diagnostic Agent run and restored when it finishes. Tool-loop tests, generic RLE/HashLife tests and native Agent tests supplement physical-device evaluation; compilation alone does not establish task success.
 
 `LONGMARCH_RESEARCH_RECOVERY_SELFTEST=1` checks invalid result rejection and the WebKit invalidation/reload path on an iOS device. It writes `ResearchRecoverySelftest.json`. The invalidation is explicitly simulated; it does not claim to reproduce an operating-system process kill. Retained research documents must survive the reload.
+
+Python runtime initialization automatically retries one alternate pinned-version source in a fresh worker. Each source has a 60-second initialization allowance; user code gets a separate 60 seconds and is never replayed automatically after execution begins. Results report `runtime_sources_tried`. Cancellation also prevents a pending initialization retry.

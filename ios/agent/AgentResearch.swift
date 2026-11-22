@@ -30,7 +30,7 @@ import WebKit
     let task=Task { @MainActor in
       try await withCheckedThrowingContinuation { (continuation:CheckedContinuation<Void,Error>) in
         ready=continuation
-        web.loadHTMLString("<html><head><meta name='viewport' content='width=device-width,initial-scale=1'><meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline' 'unsafe-eval' blob: https://cdn.jsdelivr.net; worker-src blob:; connect-src https://cdn.jsdelivr.net\"></head><body></body></html>",baseURL:nil)
+        web.loadHTMLString("<html><head><meta name='viewport' content='width=device-width,initial-scale=1'><meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline' 'unsafe-eval' blob: https://cdn.jsdelivr.net https://unpkg.com; worker-src blob:; connect-src https://cdn.jsdelivr.net https://unpkg.com\"></head><body></body></html>",baseURL:nil)
       }
       let visual=try String(contentsOf:Bundle.main.bundleURL.appendingPathComponent("agent-preview.js"),encoding:.utf8)
       _ = try await web.evaluateJavaScript(visual)
