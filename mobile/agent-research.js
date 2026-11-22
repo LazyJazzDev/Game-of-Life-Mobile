@@ -64,8 +64,9 @@ return await new Promise((resolve,reject)=>{
   };
   const cancel=()=>finish({ok:false,error:'cancelled'});
   globalThis.agentResearchRuns.add(cancel);
-  const timer=setTimeout(()=>finish({ok:false,error:phase==='runtime_initialization'?'runtime_initialization_timeout':'execution_timeout',phase,
-    next_action:phase==='runtime_initialization'?'The Python runtime did not finish loading; your code has not started. Retry later or use JavaScript for a small independent check, rather than rewriting correct Python code.':'Split the computation into smaller measured steps and inspect partial output.'}),60000);
+  const timeout=()=>finish({ok:false,error:phase==='runtime_initialization'?'runtime_initialization_timeout':'execution_timeout',phase,
+    next_action:phase==='runtime_initialization'?'The Python runtime did not finish loading; your code has not started. Retry later or use JavaScript for a small independent check, rather than rewriting correct Python code.':'Split the computation into smaller measured steps and inspect partial output.'});
+  let timer=setTimeout(timeout,60000);
   // The worker may finish in milliseconds. Drain exact snapshots at a visible
   // cadence before returning its result, so the next tool cannot erase them.
   const play=()=>{
@@ -79,7 +80,10 @@ return await new Promise((resolve,reject)=>{
   };
   worker.onmessage=e=>{
     if(settled)return;
-    if(e.data.phase){phase=e.data.phase;return;}
+    if(e.data.phase){
+      if(phase==='runtime_initialization' && e.data.phase==='execution'){clearTimeout(timer);timer=setTimeout(timeout,60000);}
+      phase=e.data.phase;return;
+    }
     if(e.data.preview){
       const frame=e.data.preview;
       frames.push(frame);queuedBytes+=frame.rle.length;

@@ -9,7 +9,7 @@ let stallPhase=null;
 class Worker {
   constructor(url){const self={postMessage:data=>this.onmessage?.({data})};this.self=self;
     this.context=vm.createContext({self,console:{...console},Date:{now:()=>now}});vm.runInContext(sources.get(url),this.context);}
-  postMessage(data){if(stallPhase){this.onmessage?.({data:{phase:stallPhase}});return;}this.self.onmessage({data});}
+  postMessage(data){if(stallPhase==='delayed_execution'){setTimeout(()=>this.onmessage?.({data:{phase:'execution'}}),50000);return;}if(stallPhase){this.onmessage?.({data:{phase:stallPhase}});return;}this.self.onmessage({data});}
   terminate(){}
 }
 const context=vm.createContext({console,Blob,Worker,setTimeout,clearTimeout,
@@ -46,6 +46,10 @@ async function drain(){while(timers.size){const [id,t]=[...timers].sort((a,b)=>a
     assert.equal(failure.error,phase==='runtime_initialization'?'runtime_initialization_timeout':'execution_timeout');
     assert.equal(failure.phase,phase);assert.ok(failure.next_action.length>0);
   }
+  stallPhase='delayed_execution';const started=now;
+  const delayed=vm.runInContext('runResearch("result = {}",{},engine,"python",receive)',context);
+  await drain();assert.equal((await delayed).error,'execution_timeout');
+  assert.equal(now-started,110000,'runtime initialization must not consume execution budget');
   stallPhase=null;
   finished=true;
   console.log('PASS real worker HashLife snapshots: paced playback, final dwell, cancellation and bounded burst queue');

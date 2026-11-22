@@ -12,7 +12,9 @@ import WebKit
   private var visualGeneration = 0
 
   override init() {
-    let configuration=WKWebViewConfiguration();configuration.websiteDataStore = .nonPersistent()
+    // Persist the web runtime asset cache across launches. Every script still
+    // executes in a new disposable worker with a fresh interpreter/workspace.
+    let configuration=WKWebViewConfiguration();configuration.websiteDataStore = .default()
     web=WKWebView(frame:.zero,configuration:configuration)
     super.init()
     web.navigationDelegate=self;web.isOpaque=false;web.backgroundColor = .clear

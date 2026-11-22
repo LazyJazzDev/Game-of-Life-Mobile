@@ -123,7 +123,7 @@ export class AgentResearch {
     return new Promise<string>((resolve: (value: string) => void) => {
       const timer = setTimeout(() => {
         if (id === this.sequence && this.pending) { this.cancel(); }
-      }, 70000);
+      }, 130000);
       this.pending = (value: string) => { clearTimeout(timer); resolve(value); };
       const js = `window.startResearch(${id},${JSON.stringify(code)},${JSON.stringify(this.documents)},${JSON.stringify(this.engine)},${JSON.stringify(language)});`;
       this.controller.runJavaScript(js).catch(() => this.bridge.finish(id, '{"ok":false,"error":"research_runtime_failed"}'));
