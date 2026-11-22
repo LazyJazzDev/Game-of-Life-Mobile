@@ -40,7 +40,7 @@ private final class GameMetalView: MTKView {
     send(2, point)
   }
 
-  #if targetEnvironment(simulator)
+  #if targetEnvironment(simulator) || GOL_AGENT_DIAGNOSTICS
     // Use the real pinch input path to frame repeatable store captures.
     func smokeZoom(_ scale: Double) {
       guard scale.isFinite && scale > 0 else { return }
@@ -1022,7 +1022,7 @@ private struct DesktopGameView: UIViewRepresentable {
         }
       }
     }
-    #if targetEnvironment(simulator)
+    #if targetEnvironment(simulator) || GOL_AGENT_DIAGNOSTICS
       if let value = ProcessInfo.processInfo.environment["LONGMARCH_SMOKE_ZOOM"],
         let scale = Double(value)
       {
@@ -1081,14 +1081,22 @@ struct GamesView: View {
         }
       }
       .onAppear {
-        #if targetEnvironment(simulator)
+        #if targetEnvironment(simulator) || GOL_AGENT_DIAGNOSTICS
           if let prompt=ProcessInfo.processInfo.environment["LONGMARCH_AGENT_SMOKE"] {
+            UIApplication.shared.isIdleTimerDisabled=true
             agentVisible=true; agent.consent=true
             DispatchQueue.main.asyncAfter(deadline:.now()+3) { agent.send(prompt) }
           }
         #endif
       }
-      .onChange(of:agent.busy) { _,busy in if busy { agentVisible=false } }
+      .onChange(of:agent.busy) { _,busy in
+        if busy { agentVisible=false }
+        #if targetEnvironment(simulator) || GOL_AGENT_DIAGNOSTICS
+        if ProcessInfo.processInfo.environment["LONGMARCH_AGENT_SMOKE"] != nil {
+          UIApplication.shared.isIdleTimerDisabled=busy
+        }
+        #endif
+      }
       .onChange(of:phase) { _,value in if value != .active { agent.cancel() } }
       .alert(
         "Game error", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })

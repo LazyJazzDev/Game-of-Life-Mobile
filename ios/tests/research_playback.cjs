@@ -5,10 +5,11 @@ let now=0,sequence=0;const timers=new Map(),sources=new Map();
 const setTimeout=(fn,ms)=>{const id=++sequence;timers.set(id,{fn,at:now+ms});return id;};
 const clearTimeout=id=>timers.delete(id);
 class Blob {constructor(parts){this.source=parts.join('');}}
+let stallPhase=null;
 class Worker {
   constructor(url){const self={postMessage:data=>this.onmessage?.({data})};this.self=self;
     this.context=vm.createContext({self,console:{...console},Date:{now:()=>now}});vm.runInContext(sources.get(url),this.context);}
-  postMessage(data){this.self.onmessage({data});}
+  postMessage(data){if(stallPhase){this.onmessage?.({data:{phase:stallPhase}});return;}this.self.onmessage({data});}
   terminate(){}
 }
 const context=vm.createContext({console,Blob,Worker,setTimeout,clearTimeout,
@@ -38,6 +39,14 @@ async function drain(){while(timers.size){const [id,t]=[...timers].sort((a,b)=>a
   const many=vm.runInContext('runResearch("for(let i=0;i<100;i++)life.evolve([[0,0],[1,0],[2,0]],16);return {done:true}",{},engine,"javascript",receive)',context);
   await drain();assert.equal((await many).ok,true);
   assert.ok(frames.length<=13);assert.equal(frames.at(-1).generation,16);
+  for(const phase of ['runtime_initialization','execution']) {
+    stallPhase=phase;
+    const stalled=vm.runInContext('runResearch("result = {}",{},engine,"python",receive)',context);
+    await drain();const failure=await stalled;
+    assert.equal(failure.error,phase==='runtime_initialization'?'runtime_initialization_timeout':'execution_timeout');
+    assert.equal(failure.phase,phase);assert.ok(failure.next_action.length>0);
+  }
+  stallPhase=null;
   finished=true;
   console.log('PASS real worker HashLife snapshots: paced playback, final dwell, cancellation and bounded burst queue');
 })().catch(e=>{console.error(e);process.exitCode=1;});

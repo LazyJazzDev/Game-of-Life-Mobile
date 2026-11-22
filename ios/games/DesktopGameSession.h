@@ -20,6 +20,7 @@ class DesktopGameSession {
 
   void SetAgentPatternDirectory(const std::filesystem::path &path) {
     agent_patterns_ = path;
+    agent_templates_.SetDirectory(path.parent_path() / "AgentTemplatesBasic");
   }
 
   void Render();

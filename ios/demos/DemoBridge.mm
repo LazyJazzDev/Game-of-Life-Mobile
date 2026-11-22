@@ -101,10 +101,23 @@
         NSURL *patterns = [[[NSFileManager defaultManager]
                                URLsForDirectory:NSDocumentDirectory
                                       inDomains:NSUserDomainMask].firstObject URLByAppendingPathComponent:@"Patterns"];
+        bool agentDiagnostic = false;
+#ifdef GOL_AGENT_DIAGNOSTICS
+        agentDiagnostic = NSProcessInfo.processInfo.environment[@"LONGMARCH_AGENT_SMOKE"] != nil;
+        if (agentDiagnostic) {
+          NSURL *diagnosticRoot =
+              [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:@"AgentDiagnostic"]];
+          if ([NSFileManager.defaultManager fileExistsAtPath:diagnosticRoot.path] &&
+              ![NSFileManager.defaultManager removeItemAtURL:diagnosticRoot error:nil])
+            throw std::runtime_error("Cannot reset diagnostic pattern directory");
+          patterns = [diagnosticRoot URLByAppendingPathComponent:@"Patterns"];
+        }
+#endif
         self->_session->Game()->SetAgentPatternDirectory(patterns.fileSystemRepresentation);
         self->_sessionPath.clear();
         NSDictionary *environment = NSProcessInfo.processInfo.environment;
-        if (!environment[@"LONGMARCH_CAPTURE_PATTERN"] && !environment[@"LONGMARCH_SMOKE_GOL_SIZE"]) {
+        if (!agentDiagnostic && !environment[@"LONGMARCH_CAPTURE_PATTERN"] &&
+            !environment[@"LONGMARCH_SMOKE_GOL_SIZE"]) {
           NSError *storageError = nil;
           NSURL *directory = [NSFileManager.defaultManager URLForDirectory:NSApplicationSupportDirectory
                                                                   inDomain:NSUserDomainMask

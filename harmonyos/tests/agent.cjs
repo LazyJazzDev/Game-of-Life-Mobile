@@ -85,7 +85,7 @@ function reply(message, finish = 'stop', terminate = true) {
     return reply({content:'全部验证完成'});
   };
   await a.send('full task'); assert.equal(round,4); assert.equal(continued,1);
-  assert.ok(a.trace.some(x=>x.name==='task_complete' && JSON.parse(x.result).ok===false));
+  assert.ok(a.trace.some(x=>x.name==='task_complete' && JSON.parse(x.result).ok===false && JSON.parse(x.result).next_action.includes('array')));
   assert.ok(requests.at(-3).messages.at(-1).content.includes('Audit the original request'));
   respond=async()=>reply({tool_calls:[{id:'wait',function:{name:'task_wait',arguments:JSON.stringify({question:'请选择需要保留的画布',reason:'destructive_confirmation'})}}]},'tool_calls');
   await a.send('wait'); assert.equal(a.progress,'等待你的信息'); assert.equal(a.lines.at(-1).text,'请选择需要保留的画布');

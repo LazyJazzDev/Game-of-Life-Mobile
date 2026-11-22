@@ -210,33 +210,44 @@ class TemplateStore {
     return DecodeRLE(text, p);
   }
 
-  bool Save(const std::string &name, Template p) {
-    if (!TemplateName(name) || directory_.empty())
+  bool Save(const std::string &name, Template p, std::string *error = nullptr) {
+    if (error)
+      error->clear();
+    auto fail = [&](const char *reason) {
+      if (error)
+        *error = reason;
       return false;
+    };
+    if (!TemplateName(name))
+      return fail("invalid_template_name");
+    if (directory_.empty())
+      return fail("template_store_unavailable");
     if (p.width < 1 || p.height < 1 || p.width > 16384 || p.height > 16384 || p.cells.size() > kTemplateCells)
-      return false;
+      return fail("template_limits_exceeded");
     for (auto c : p.cells)
       if (c.first < 0 || c.second < 0 || c.first >= p.width || c.second >= p.height)
-        return false;
+        return fail("template_limits_exceeded");
     Canonicalize(p);
     auto text = EncodeRLE(p);
     if (text.size() > kTemplateBytes)
-      return false;
+      return fail("template_limits_exceeded");
     Template builtin;
     if (LoadFrom(builtin_directory_, name, builtin))
-      return builtin.width == p.width && builtin.height == p.height && builtin.cells == p.cells;
+      return (builtin.width == p.width && builtin.height == p.height && builtin.cells == p.cells) ||
+             fail("template_name_exists");
     std::error_code ec;
     std::filesystem::create_directories(directory_, ec);
     if (ec)
-      return false;
+      return fail("template_storage_io_error");
     const auto target = directory_ / (name + ".rle");
     // Existing identical templates are idempotent; never silently overwrite a different definition.
     if (std::filesystem::exists(target, ec)) {
       Template old;
-      return Load(name, old) && old.width == p.width && old.height == p.height && old.cells == p.cells;
+      return (Load(name, old) && old.width == p.width && old.height == p.height && old.cells == p.cells) ||
+             fail("template_name_exists");
     }
     if (ec)
-      return false;
+      return fail("template_storage_io_error");
     size_t bytes = text.size(), count = 0;
     for (std::filesystem::directory_iterator it(directory_, ec), end; !ec && it != end; it.increment(ec)) {
       if (it->path().extension() == ".rle") {
@@ -244,8 +255,10 @@ class TemplateStore {
         bytes += it->file_size(ec);
       }
     }
-    if (ec || count >= 128 || bytes > 64 * 1024 * 1024)
-      return false;
+    if (ec)
+      return fail("template_storage_io_error");
+    if (count >= 128 || bytes > 64 * 1024 * 1024)
+      return fail("template_store_capacity_exceeded");
     const auto temp = directory_ / (name + ".tmp");
     {
       std::ofstream file(temp, std::ios::binary | std::ios::trunc);
@@ -253,11 +266,11 @@ class TemplateStore {
       file.close();
       if (!file) {
         std::filesystem::remove(temp, ec);
-        return false;
+        return fail("template_storage_io_error");
       }
     }
     std::filesystem::rename(temp, target, ec);
-    return !ec;
+    return !ec || fail("template_storage_io_error");
   }
 
   std::vector<std::string> List() const {

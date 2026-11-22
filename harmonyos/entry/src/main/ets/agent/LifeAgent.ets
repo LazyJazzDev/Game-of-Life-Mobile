@@ -267,8 +267,9 @@ export class LifeAgent {
             if (args.work_brief?.trim()) this.reportBrief(args.work_brief);
             this.activity(this.toolProgress(call.function.name, args));
             if (call.function.name === 'task_complete') {
-              if (!args.summary?.trim() || !Array.isArray(args.evidence) || !args.evidence.length || args.evidence.some(item => typeof item !== 'string' || !item.trim())) throw new Error('invalid_completion');
-              if (this.layoutNeedsSave) {
+              if (!args.summary?.trim() || !Array.isArray(args.evidence) || !args.evidence.length || args.evidence.some(item => typeof item !== 'string' || !item.trim())) {
+                value = '{"ok":false,"error":"invalid_completion","next_action":"Provide summary as a nonempty string and evidence as a nonempty array of nonempty strings, each citing a successful tool result for a requirement."}';
+              } else if (this.layoutNeedsSave) {
                 value = '{"ok":false,"error":"layout_save_required","next_action":"Choose a layout name and call canvas_save. If name_exists, rename and retry. Then call task_complete."}';
               } else {
                 this.lines.push({role: 'assistant', text: args.summary}); this.updateBrief(args.summary); finished = true;

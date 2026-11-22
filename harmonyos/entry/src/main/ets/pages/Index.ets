@@ -73,6 +73,7 @@ function patternCells(pattern: BuiltinPattern): string {
   return `!Name: ${pattern.name}\n!Life Lexicon (Stephen A. Silver et al.), adapted under CC BY-SA 3.0: https://creativecommons.org/licenses/by-sa/3.0/\n${lines.join('\n')}\n`;
 }
 interface NativeCommand {
+  diagnostic?: boolean;
   payload?: string;
   type: string; value?: number | boolean; axis?: number; path?: string; angle?: number; kind?: number;
   x?: number; y?: number; right?: number; request?: number;
@@ -235,6 +236,7 @@ struct Index {
         this.agentVisible = false; this.agentOutcome = '';
       }
       if (this.agentBusy && !this.agent.busy) {
+        if (this.agentSmokeStarted) this.win?.setWindowKeepScreenOn(false);
         this.agentVisualRun++;
         this.endAgentPreview(); this.research.hide();
         this.agentOutcome = this.agent.progress;
@@ -497,7 +499,9 @@ struct Index {
     this.shownError = '';
     this.opened = true;
     this.button = -1; this.multi = false;
-    this.send({ type: 'open', value: (AppStorage.get<string>('capturePattern') ?? '').length > 0 });
+    const diagnostic = this.context().applicationInfo.debug && (AppStorage.get<string>('agentSmoke') ?? '').length > 0;
+    if (diagnostic) this.win?.setWindowKeepScreenOn(true);
+    this.send({ type: 'open', value: diagnostic || (AppStorage.get<string>('capturePattern') ?? '').length > 0, diagnostic });
     this.updateSafeArea();
     this.send({ type: 'icons', angle: 0 });
   }

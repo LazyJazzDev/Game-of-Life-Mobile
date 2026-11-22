@@ -248,7 +248,16 @@ void Host::Execute(const std::string &json) {
     game_ = std::make_unique<DesktopGameSession>(grassland::rhi::BACKEND_API_VULKAN);
     // Agent templates are user-authored; no bundled construction library.
     game_->EnableNativeSizeControls();
-    game_->SetAgentPatternDirectory(session_path_.parent_path() / "patterns");
+    auto patternDirectory = session_path_.parent_path() / "patterns";
+    if (Boolean(c, "diagnostic")) {
+      const auto diagnosticRoot = session_path_.parent_path() / "agent-diagnostic";
+      patternDirectory = diagnosticRoot / "patterns";
+      std::error_code error;
+      std::filesystem::remove_all(diagnosticRoot, error);
+      if (error)
+        throw std::runtime_error("Cannot reset diagnostic pattern directory");
+    }
+    game_->SetAgentPatternDirectory(patternDirectory);
     transient_session_ = Boolean(c, "value");
     if (!transient_session_) {
       const auto error = game_->RestoreSession(session_path_.string());

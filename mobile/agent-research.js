@@ -18,6 +18,7 @@ return await new Promise((resolve,reject)=>{
   self.onmessage=async e=>{try {
     let result;
     if(e.data.language==='python') {
+      self.postMessage({phase:'runtime_initialization'});
       self.fetch=originalFetch; self.importScripts=originalImport;
       importScripts('https://cdn.jsdelivr.net/pyodide/v0.27.7/full/pyodide.js');
       const py=await loadPyodide({indexURL:'https://cdn.jsdelivr.net/pyodide/v0.27.7/full/'});
@@ -41,17 +42,21 @@ return await new Promise((resolve,reject)=>{
         'life_evolve, life_parse_rle, life_encode_rle = _make_life_helpers(_evolve, _parse_rle, _encode_rle)',
         'del _make_life_helpers'
       ].join(String.fromCharCode(10)));
+      self.postMessage({phase:'execution'});
       await py.runPythonAsync(e.data.code);
       const value=py.globals.get('result');
       result=value && value.toJs ? value.toJs({dict_converter:Object.fromEntries}) : value;
       if(value && value.destroy)value.destroy();
-    } else { result=new Function('documents','life',e.data.code)(e.data.documents,life); }
+    } else { self.postMessage({phase:'execution'});result=new Function('documents','life',e.data.code)(e.data.documents,life); }
     self.postMessage({ok:true,value:result});
-  } catch(err){self.postMessage({ok:false,error:String(err),stack:err.stack});}}`;
+  } catch(err){const error=String(err).slice(0,8000),failure={ok:false,error};
+    if(!error.startsWith('PythonError:'))failure.stack=String(err.stack||'').split(String.fromCharCode(10)).slice(0,8).join(String.fromCharCode(10));
+    self.postMessage(failure);}}`;
   const url=URL.createObjectURL(new Blob([source],{type:'text/javascript'}));
   const worker=new Worker(url);
   const stop=()=>{worker.terminate();URL.revokeObjectURL(url);};
   let output='',settled=false,result=null,playbackTimer=null;
+  let phase=language==='python'?'runtime_initialization':'execution';
   const frames=[];let queuedBytes=0;
   const finish=value=>{
     if(settled)return;settled=true;clearTimeout(timer);clearTimeout(playbackTimer);
@@ -59,7 +64,8 @@ return await new Promise((resolve,reject)=>{
   };
   const cancel=()=>finish({ok:false,error:'cancelled'});
   globalThis.agentResearchRuns.add(cancel);
-  const timer=setTimeout(()=>finish({ok:false,error:'execution_timeout'}),60000);
+  const timer=setTimeout(()=>finish({ok:false,error:phase==='runtime_initialization'?'runtime_initialization_timeout':'execution_timeout',phase,
+    next_action:phase==='runtime_initialization'?'The Python runtime did not finish loading; your code has not started. Retry later or use JavaScript for a small independent check, rather than rewriting correct Python code.':'Split the computation into smaller measured steps and inspect partial output.'}),60000);
   // The worker may finish in milliseconds. Drain exact snapshots at a visible
   // cadence before returning its result, so the next tool cannot erase them.
   const play=()=>{
@@ -73,6 +79,7 @@ return await new Promise((resolve,reject)=>{
   };
   worker.onmessage=e=>{
     if(settled)return;
+    if(e.data.phase){phase=e.data.phase;return;}
     if(e.data.preview){
       const frame=e.data.preview;
       frames.push(frame);queuedBytes+=frame.rle.length;

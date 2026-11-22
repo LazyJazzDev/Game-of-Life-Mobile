@@ -5,9 +5,14 @@ const ts = require('/Applications/DevEco-Studio.app/Contents/tools/hvigor/hvigor
 const source = fs.readFileSync('harmonyos/entry/src/main/ets/agent/AgentResearch.ets','utf8');
 const output = ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText;
 const exportsObject = {};
+let fetchCount=0, fetchStatus=200;
+const http={RequestMethod:{GET:'GET'},HttpDataType:{ARRAY_BUFFER:1},createHttp(){return {
+  async request(){fetchCount++;return {responseCode:fetchStatus,result:Buffer.from('retained reference')}} ,destroy(){}
+}}};
 vm.runInNewContext(output,{exports:exportsObject, require(name){
   if(name==='@kit.ArkWeb') return {webview:{WebviewController:class {}}};
-  if(name==='@kit.ArkTS') return {util:{TextEncoder:class {encodeInto(s){return Buffer.from(s);}}}};
+  if(name==='@kit.ArkTS') return {util:{TextEncoder:class {encodeInto(s){return Buffer.from(s);}},TextDecoder:class {decodeToString(b){return new TextDecoder('utf-8',{fatal:true}).decode(b);}}}};
+  if(name==='@kit.NetworkKit') return {http};
   return {};
 }, setTimeout,clearTimeout});
 const a = new exportsObject.AgentResearch();
@@ -25,6 +30,18 @@ assert.equal(JSON.parse(a.find('logic','work_second')).matches.length,1);
 r=JSON.parse(a.find('x'));assert.equal(r.matches.length,20);assert.equal(r.more_possible,true);
 console.log('PASS retained-document search beyond excerpts, literal punctuation, offsets, filtering, invalid input and result bounds');
 (async()=>{
+  const fetcher=new exportsObject.AgentResearch();
+  const first=JSON.parse(await fetcher.fetch('https://example.org/reference'));
+  const second=JSON.parse(await fetcher.fetch('https://example.org/reference'));
+  assert.equal(first.document,second.document);assert.equal(fetchCount,1);
+  assert.equal(second.cached,true);assert.equal(second.content,undefined);
+  assert.equal(JSON.parse(fetcher.read(second.document,0,100)).content,first.content);
+  fetchStatus=403;
+  const denied=JSON.parse(await fetcher.fetch('https://example.org/denied'));
+  assert.equal(denied.status,403);assert.ok(denied.next_action.includes('Do not repeat'));
+  fetchStatus=200;
+  assert.equal(JSON.parse(await fetcher.fetch('https://example.org/denied')).ok,true);
+  assert.equal(fetchCount,3,'failed requests must not be cached');
   let url='';
   a.fetch=async input=>{
     url=input;a.documents.repo=JSON.stringify({total_count:1,items:[{full_name:'example/reference',description:null,html_url:'https://github.com/example/reference',url:'https://api.github.com/repos/example/reference',default_branch:'main'}]});

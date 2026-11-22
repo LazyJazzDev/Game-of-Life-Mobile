@@ -91,7 +91,9 @@ inline std::string Execute(life_demo::GameOfLife &game,
   if (action.rfind("template_", 0) == 0) {
     if (!templates)
       return R"({"ok":false,"error":"template_store_unavailable"})";
-    auto error = [] { return std::string(R"({"ok":false,"error":"invalid_template_or_limits_or_existing_name"})"); };
+    auto error = [](const std::string &reason = "invalid_template_arguments") {
+      return "{\"ok\":false,\"error\":\"" + reason + "\"}";
+    };
     if (action == "template_list") {
       std::string out = "{\"ok\":true,\"templates\":[";
       bool first = true;
@@ -107,27 +109,31 @@ inline std::string Execute(life_demo::GameOfLife &game,
       return out + "]}";
     }
     if (!d.HasMember("name") || !d["name"].IsString() || !TemplateName(d["name"].GetString()))
-      return error();
+      return error("invalid_template_name_use_1_to_64_ASCII_letters_digits_dash_underscore");
     const std::string name = d["name"].GetString();
     Template p;
     if (action == "template_save") {
-      if (!d.HasMember("rle") || !d["rle"].IsString() || !DecodeRLE(d["rle"].GetString(), p) ||
-          !templates->Save(name, p))
-        return error();
+      if (!d.HasMember("rle") || !d["rle"].IsString() || !DecodeRLE(d["rle"].GetString(), p))
+        return error("invalid_RLE_requires_B3_S23_header_in_bounds_cells_and_terminator");
+      std::string reason;
+      if (!templates->Save(name, p, &reason))
+        return error(reason);
     } else if (action == "template_compose") {
       if (!d.HasMember("width") || !d["width"].IsInt() || !d.HasMember("height") || !d["height"].IsInt() ||
-          !d.HasMember("parts") || !templates->Compose(d["parts"], d["width"].GetInt(), d["height"].GetInt(), p) ||
-          !templates->Save(name, p))
-        return error();
+          !d.HasMember("parts") || !templates->Compose(d["parts"], d["width"].GetInt(), d["height"].GetInt(), p))
+        return error("invalid_composition_check_source_names_transforms_bounds_and_capacity");
+      std::string reason;
+      if (!templates->Save(name, p, &reason))
+        return error(reason);
     } else {
       if (!templates->Load(name, p))
-        return error();
+        return error("template_not_found_or_unreadable");
       if (action == "template_place") {
         if (!d.HasMember("x") || !d["x"].IsInt() || !d.HasMember("y") || !d["y"].IsInt())
           return error();
         int x = d["x"].GetInt(), y = d["y"].GetInt();
         if (x < -8192 || y < -8192 || x > 8192 - p.width || y > 8192 - p.height)
-          return error();
+          return error("template_outside_canvas_bounds");
         std::string mode = "empty_only";
         if (d.HasMember("mode")) {
           if (!d["mode"].IsString())

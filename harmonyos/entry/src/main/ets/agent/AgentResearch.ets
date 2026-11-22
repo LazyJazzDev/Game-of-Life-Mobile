@@ -26,6 +26,7 @@ export class AgentResearch {
   visualChanged: (value: string) => void = () => {};
   private documents: Record<string, string> = {};
   private sources: Record<string, string> = {};
+  private fetchedURLs: Record<string, string> = {};
   private sequence: number = 0;
   private pending?: (value: string) => void;
   private request?: http.HttpRequest;
@@ -100,15 +101,19 @@ export class AgentResearch {
     const host = /^https:\/\/([^/]+)/i.exec(url)?.[1] ?? '';
     if (!host || host.includes('@') || /^(localhost|127\.|10\.|192\.168\.|\[)/i.test(host))
       return '{"ok":false,"error":"invalid_public_url"}';
+    const cached = this.fetchedURLs[url];
+    if (cached) return JSON.stringify({ok: true, document: cached, url: url, cached: true, length: this.documents[cached].length,
+      next_action: 'Already retained. Use research_find or research_read on this document instead of fetching it again.'});
     const request = http.createHttp(); this.request = request;
     try {
       const response = await request.request(url, { method: http.RequestMethod.GET,
         header: { 'User-Agent': 'LifeResearch/1.0' }, expectDataType: http.HttpDataType.ARRAY_BUFFER,
         connectTimeout: 30000, readTimeout: 45000, maxLimit: 4*1024*1024 });
-      if (response.responseCode !== 200) return JSON.stringify({ok: false, status: response.responseCode, url: url});
+      if (response.responseCode !== 200) return JSON.stringify({ok: false, error: 'http_error', status: response.responseCode, url: url,
+        next_action: [401,403,404].includes(response.responseCode) ? 'Do not repeat this URL unchanged. Use discovered repository paths or an independently hosted source; this response says nothing about whether the requested information exists.' : 'The remote request failed. Check the status and use another source if it persists.'});
       const content = new util.TextDecoder('utf-8', { fatal: true }).decodeToString(new Uint8Array(response.result as ArrayBuffer));
       const id = 'doc' + (Object.keys(this.documents).length + 1);
-      this.documents[id] = content; this.sources[id] = url;
+      this.documents[id] = content; this.sources[id] = url; this.fetchedURLs[url] = id;
       return this.read(id, 0, 12000);
     } finally { request.destroy(); if (this.request === request) this.request = undefined; }
   }

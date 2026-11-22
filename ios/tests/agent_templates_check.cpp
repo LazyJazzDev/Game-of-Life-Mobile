@@ -25,13 +25,20 @@ int main() {
   auto directory = std::filesystem::temp_directory_path() /
                    ("life-agent-test-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
   TemplateStore store;
+  std::string error;
+  CHECK(!store.Save("seed", p, &error) && error == "template_store_unavailable");
   store.SetDirectory(directory);
+  CHECK(!store.Save("../escape", p, &error) && error == "invalid_template_name");
   CHECK(!store.Save("../escape", p));
   CHECK(store.Save("seed", p));
   CHECK(store.Save("seed", p));
   q = p;
   q.cells.clear();
-  CHECK(!store.Save("seed", q));
+  CHECK(!store.Save("seed", q, &error) && error == "template_name_exists");
+  CHECK(store.Save("seed", p, &error) && error.empty());
+  TemplateStore blocked;
+  blocked.SetDirectory(directory / "seed.rle" / "subdirectory");
+  CHECK(!blocked.Save("seed", p, &error) && error == "template_storage_io_error");
   TemplateStore reopened;
   reopened.SetDirectory(directory);
   CHECK(reopened.Load("seed", q) && q.cells == p.cells);

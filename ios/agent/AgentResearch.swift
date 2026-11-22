@@ -5,6 +5,7 @@ import WebKit
 @MainActor final class AgentResearch: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
   private var documents: [String:String] = [:]
   private var sources: [String:String] = [:]
+  private var fetchedURLs: [String:String] = [:]
   let web: WKWebView
   var visualChanged: ([String:Any]) -> Void = { _ in }
   private var setup: Task<Void, Error>?
@@ -47,11 +48,16 @@ import WebKit
     guard parts.scheme == "https", parts.user == nil, parts.password == nil,
       let host=parts.host, host != "localhost", !host.hasPrefix("127."), !host.hasPrefix("192.168."), !host.hasPrefix("10."),
       let url=parts.url else { throw AgentFailure.invalidResponse }
+    if let id=fetchedURLs[url.absoluteString] {
+      var result=read(id,0,12000);result.removeValue(forKey:"content");result["cached"]=true
+      result["next_action"]="Already retained. Use research_find or research_read on this document instead of fetching it again.";return result
+    }
     var request=URLRequest(url:url); request.timeoutInterval=45
     request.setValue("LifeResearch/1.0",forHTTPHeaderField:"User-Agent")
     let (bytes,response)=try await URLSession.shared.bytes(for:request)
     guard let http=response as? HTTPURLResponse else { throw AgentFailure.invalidResponse }
-    guard http.statusCode == 200 else { return ["ok":false,"status":http.statusCode,"url":url.absoluteString] }
+    guard http.statusCode == 200 else { return ["ok":false,"error":"http_error","status":http.statusCode,"url":url.absoluteString,
+      "next_action": [401,403,404].contains(http.statusCode) ? "Do not repeat this URL unchanged. Use discovered repository paths or an independently hosted source; this response says nothing about whether the requested information exists." : "The remote request failed. Check the status and use another source if it persists."] }
     var data=Data()
     for try await byte in bytes {
       try Task.checkCancellation()
@@ -60,6 +66,7 @@ import WebKit
     }
     guard let content=String(data:data,encoding:.utf8) else { throw AgentFailure.invalidResponse }
     let id="doc\(documents.count+1)"; documents[id]=content; sources[id]=response.url?.absoluteString ?? text
+    fetchedURLs[url.absoluteString]=id
     return read(id,0,12000)
   }
 
