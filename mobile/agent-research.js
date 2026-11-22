@@ -48,7 +48,15 @@ return await new Promise((resolve,reject)=>{
       result=value && value.toJs ? value.toJs({dict_converter:Object.fromEntries}) : value;
       if(value && value.destroy)value.destroy();
     } else { self.postMessage({phase:'execution'});result=new Function('documents','life',e.data.code)(e.data.documents,life); }
-    self.postMessage({ok:true,value:result});
+    const serialized=JSON.stringify(result,(_key,value)=>{
+      if(value===undefined || ['function','symbol','bigint'].includes(typeof value) ||
+        (typeof value==='number'&&!Number.isFinite(value)) ||
+        (value!==null&&typeof value==='object'&&!Array.isArray(value)&&Object.prototype.toString.call(value)!=='[object Object]'))
+        throw Error('invalid_script_result: return JSON-compatible values with finite numbers, arrays and plain objects');
+      return value;
+    });
+    if(serialized===undefined)throw Error('invalid_script_result: no result was returned');
+    self.postMessage({ok:true,value:JSON.parse(serialized)});
   } catch(err){const error=String(err).slice(0,8000),failure={ok:false,error};
     if(!error.startsWith('PythonError:'))failure.stack=String(err.stack||'').split(String.fromCharCode(10)).slice(0,8).join(String.fromCharCode(10));
     self.postMessage(failure);}}`;
@@ -98,7 +106,8 @@ return await new Promise((resolve,reject)=>{
     if(!result.ok){finish(result);return;}
     if(playbackTimer===null)play();
   };
-  worker.onerror=e=>finish({ok:false,error:e.message});
+  worker.onerror=e=>finish({ok:false,error:String(e.message||'research_worker_failed'),phase,
+    next_action:'The disposable worker failed. Retry a small script to check runtime health before changing the algorithm.'});
   worker.postMessage({code,documents,language});
 });
 }

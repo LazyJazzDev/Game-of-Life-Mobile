@@ -9,7 +9,7 @@ let stallPhase=null;
 class Worker {
   constructor(url){const self={postMessage:data=>this.onmessage?.({data})};this.self=self;
     this.context=vm.createContext({self,console:{...console},Date:{now:()=>now}});vm.runInContext(sources.get(url),this.context);}
-  postMessage(data){if(stallPhase==='delayed_execution'){setTimeout(()=>this.onmessage?.({data:{phase:'execution'}}),50000);return;}if(stallPhase){this.onmessage?.({data:{phase:stallPhase}});return;}this.self.onmessage({data});}
+  postMessage(data){if(stallPhase==='worker_error'){this.onerror?.({});return;}if(stallPhase==='delayed_execution'){setTimeout(()=>this.onmessage?.({data:{phase:'execution'}}),50000);return;}if(stallPhase){this.onmessage?.({data:{phase:stallPhase}});return;}this.self.onmessage({data});}
   terminate(){}
 }
 const context=vm.createContext({console,Blob,Worker,setTimeout,clearTimeout,
@@ -50,7 +50,17 @@ async function drain(){while(timers.size){const [id,t]=[...timers].sort((a,b)=>a
   const delayed=vm.runInContext('runResearch("result = {}",{},engine,"python",receive)',context);
   await drain();assert.equal((await delayed).error,'execution_timeout');
   assert.equal(now-started,110000,'runtime initialization must not consume execution budget');
+  stallPhase='worker_error';
+  const crashed=vm.runInContext('runResearch("return {}",{},engine,"javascript",receive)',context);
+  await drain();assert.equal((await crashed).error,'research_worker_failed');
   stallPhase=null;
+  for(const code of ['return new Map()', 'return {n:NaN}', 'return {n:undefined}', 'return 1n']) {
+    context.badCode=code;
+    const invalid=vm.runInContext('runResearch(badCode,{},engine,"javascript",receive)',context);
+    await drain();const failure=await invalid;
+    assert.equal(failure.ok,false);assert.ok(failure.error.includes('invalid_script_result'));
+    assert.doesNotThrow(()=>JSON.stringify(failure));
+  }
   finished=true;
   console.log('PASS real worker HashLife snapshots: paced playback, final dwell, cancellation and bounded burst queue');
 })().catch(e=>{console.error(e);process.exitCode=1;});

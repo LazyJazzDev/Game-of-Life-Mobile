@@ -129,7 +129,11 @@ import WebKit
 
   func webView(_ webView:WKWebView,didFinish navigation:WKNavigation!) { ready?.resume(); ready=nil }
   func webView(_ webView:WKWebView,didFailProvisionalNavigation navigation:WKNavigation!,withError error:Error) {
-    ready?.resume(throwing:error); ready=nil
+    ready?.resume(throwing:error); ready=nil;setup=nil
+  }
+  func webViewWebContentProcessDidTerminate(_ webView:WKWebView) {
+    ready?.resume(throwing:WKError(.webContentProcessTerminated));ready=nil;setup=nil
+    NSLog("Agent research WebKit content process terminated; next call will reload the runtime")
   }
 
   func script(_ code:String, language:String = "javascript") async throws -> [String:Any] {
@@ -139,9 +143,20 @@ import WebKit
     // A disposable worker supplies a hard execution deadline without blocking UI.
     let base=Bundle.main.bundleURL.appendingPathComponent("hashlife")
     let engine=try String(contentsOf:base.appendingPathComponent("life.js"),encoding:.utf8)+"\n"+String(contentsOf:base.appendingPathComponent("adapter.js"),encoding:.utf8)
-    let body=try String(contentsOf:Bundle.main.bundleURL.appendingPathComponent("agent-research.js"),encoding:.utf8)+"\nreturn await runResearch(code, documents, engine, language, frame=>window.webkit.messageHandlers.preview.postMessage({token,frame}));"
-    let result=try await web.callAsyncJavaScript(body,arguments:["code":code,"documents":documents,"engine":engine,"language":language,"token":token],in:nil,contentWorld:.page)
-    guard let object=result as? [String:Any] else { throw AgentFailure.invalidResponse }
+    let body=try String(contentsOf:Bundle.main.bundleURL.appendingPathComponent("agent-research.js"),encoding:.utf8)+"\nreturn JSON.stringify(await runResearch(code, documents, engine, language, frame=>window.webkit.messageHandlers.preview.postMessage({token,frame})));"
+    let result:Any
+    do {
+      result=try await web.callAsyncJavaScript(body,arguments:["code":code,"documents":documents,"engine":engine,"language":language,"token":token],in:nil,contentWorld:.page)
+    } catch let error as WKError {
+      if [.webContentProcessTerminated,.webViewInvalidated,.javaScriptResultTypeIsUnsupported].contains(error.code) {
+        setup=nil;web.stopLoading()
+        NSLog("Agent research WebKit failure %ld: %@",error.code.rawValue,error.localizedDescription)
+        return ["ok":false,"error":"research_runtime_unavailable","detail":error.localizedDescription,
+          "next_action":"The runtime will reload on the next call. Retry a small script once; retained documents and source modules are still available."]
+      }
+      throw error
+    }
+    guard let json=result as? String, let object=(try JSONSerialization.jsonObject(with:Data(json.utf8))) as? [String:Any] else { throw AgentFailure.invalidResponse }
     guard JSONSerialization.isValidJSONObject(object) else {
       return ["ok":false,"error":"invalid_script_result","detail":"Return a JSON-compatible object with finite numbers; NaN, Infinity, functions and cyclic objects are not supported."]
     }

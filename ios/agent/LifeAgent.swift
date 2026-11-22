@@ -65,6 +65,21 @@ struct AgentActivity: Identifiable {
         endPreview();busy=false
       }
     }
+    if ProcessInfo.processInfo.environment["LONGMARCH_RESEARCH_RECOVERY_SELFTEST"] == "1" {
+      Task {
+        let result:[String:Any]
+        do {
+          let invalid=try await research.script("return new Map([['value',1]])")
+          _ = research.write("recovery_probe","retained")
+          // Exercise the same invalidation path as a WebKit process termination.
+          research.webViewWebContentProcessDidTerminate(research.web)
+          let healthy=try await research.script("return {document:documents.work_recovery_probe,value:2}")
+          result=["invalid":invalid,"after_invalidation":healthy,"simulated_invalidation":true]
+        } catch { result=["ok":false,"error":error.localizedDescription] }
+        let output=FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0].appendingPathComponent("ResearchRecoverySelftest.json")
+        try? JSONSerialization.data(withJSONObject:result,options:.prettyPrinted).write(to:output)
+      }
+    }
     if let code=ProcessInfo.processInfo.environment["LONGMARCH_RESEARCH_SELFTEST"] {
       Task {
         let result:[String:Any]

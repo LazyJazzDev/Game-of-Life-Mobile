@@ -9,3 +9,5 @@ Copy diagnostic patterns/templates before starting another test. Both platforms 
 For Python environment isolation on iOS, `LONGMARCH_RESEARCH_SELFTEST` runs supplied generic Python code and writes `ResearchSelftest.json`. Use it to distinguish runtime loading, script errors and calculation cost. Research workers report initialization and execution timeouts separately. Never insert answers or task-specific constructions through this diagnostic entry during an Agent evaluation.
 
 Screen auto-lock is disabled only during a diagnostic Agent run and restored when it finishes. Tool-loop tests, generic RLE/HashLife tests and native Agent tests supplement physical-device evaluation; compilation alone does not establish task success.
+
+`LONGMARCH_RESEARCH_RECOVERY_SELFTEST=1` checks invalid result rejection and the WebKit invalidation/reload path on an iOS device. It writes `ResearchRecoverySelftest.json`. The invalidation is explicitly simulated; it does not claim to reproduce an operating-system process kill. Retained research documents must survive the reload.
