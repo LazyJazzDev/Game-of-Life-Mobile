@@ -120,6 +120,8 @@ int main(int argc, char **argv) {
       ("life-agent-gpu-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
   session.Game()->RestoreSession((directory / "LastCanvas.gol").string());
   run(R"({"action":"template_save","name":"block","rle":"x=2,y=2,rule=B3/S23\n2o$2o!"})");
+  run("{\"action\":\"template_save\",\"name\":\"large_document\",\"rle\":\"#" + std::string(2 * 1024 * 1024, 'c') +
+      "\\nx=1,y=1,rule=B3/S23\\no!\"}");
   run(R"({"action":"template_compose","name":"block_grid","width":160,"height":160,"parts":[{"name":"block","x":0,"y":0,"columns":32,"rows":32,"dx":5,"dy":5}]})");
   // Add a second grid to exceed the legacy 4096-cell tool limit.
   run(R"({"action":"template_compose","name":"large","width":320,"height":160,"parts":[{"name":"block_grid","x":0,"y":0},{"name":"block_grid","x":160,"y":0}]})");

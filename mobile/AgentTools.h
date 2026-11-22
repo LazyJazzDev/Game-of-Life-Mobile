@@ -82,7 +82,8 @@ inline std::string Execute(life_demo::GameOfLife &game,
     return game.AgentPreview(cells, p.width, p.height) ? R"({"ok":true})"
                                                        : R"({"ok":false,"error":"preview_unavailable"})";
   }
-  if (input.size() > 2 * 1024 * 1024)
+  // Template payloads use the bounded RLE limit, not the smaller command limit.
+  if (action != "template_save" && input.size() > 2 * 1024 * 1024)
     return R"({"ok":false,"error":"request_too_large"})";
   if ((action.rfind("template_", 0) != 0 && action != "view_stop") || action == "template_place")
     game.EndAgentPreview();

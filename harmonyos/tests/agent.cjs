@@ -206,6 +206,11 @@ function reply(message, finish = 'stop', terminate = true) {
   transport.execute=async()=>'{"ok":true}';
   await transport.send('Keep the work brief');assert.equal(briefRounds,2);
   console.log('PASS immediate receipt, acceptance status, unlimited reasoning read and phase-specific network errors');
+  let completionRounds=0;
+  respond=async()=>{completionRounds++;return reply({tool_calls:[{id:'single-proof',function:{name:'task_complete',arguments:JSON.stringify({summary:'Verified',evidence:'A successful tool observation'})}}]},'tool_calls');};
+  await transport.send('Report an observation');
+  assert.equal(completionRounds,1,'a nonempty scalar observation is an unambiguous single evidence item');
+  assert.equal(transport.lines.at(-1).text,'Verified');
   suiteFinished=true;
   console.log('PASS DeepSeek SSE UTF-8/tool fragments, reasoning replay, completion recovery, cancellation, retained context, consent and HTTP errors');
 })().catch(e=>{console.error(e);process.exit(1);});
