@@ -113,3 +113,36 @@ establish the tested runtime behavior, not exhaustive GPU synchronization valida
 `02-pinch.jpeg` is an earlier lock-screen capture and is not passing evidence.
 
 No App submission, release, PR merge, App push or history rewrite was performed.
+
+## PR #125 refresh (2026-11-22)
+
+Updated the submodule from `fae8a79c` to published PR head
+`b8b954d890147c83bb2e10b78b34f0f7499acc6d` on `mobile-bridge`.
+Adapted runtime, offline preparation and tests to
+`grassland::rhi::backend::ShaderCacheSettings/ConfigureShaderCache`, and the
+Harmony resource verifier to `grassland::SHA256` in util. Both hosts compile
+against the updated pure-virtual interfaces; native asynchronous presentation
+continues through existing backend interfaces. No LongMarch source changes needed.
+
+Version remains 1.0.3. iOS build 42 and HarmonyOS build 117 were installed over
+existing installations on the connected iPhone 16 Plus and Mate 70. No uninstall
+or data clearing; pattern capture tests use transient canvases.
+
+Evidence: `out/pr125-latest/` (local only).
+
+- Both platform shader bundles independently prepared and replayed successfully.
+- Native games and Agent tests passed, including input/fold layouts, session
+  persistence, OTCA GPU evolution and research-canvas restoration.
+- iPhone signed Release build and device installation passed. `iphone/apps.json`
+  confirms build 42. Actual Apple A18 GPU rendered 1290×2796; smoke report reached
+  idle after rendering. Built-in glider import, camera zoom, playback/pause through
+  the existing smoke input path, and Settings/background/foreground rendering
+  passed. `iphone/start.png`, `resumed.png`, `DemoSmokeResult.json` and
+  `ResumedSmokeResult.json` record results. This did not inject a physical iPhone
+  multi-touch gesture or run a live LLM request.
+- Mate 70 build 117 installation verified in `mate70/installed.json`. Real injected
+  two-finger movement doubled cell pitch; play advanced the five-cell glider,
+  pause and Home/foreground preserved the canvas. Screenshots 03–07 and
+  `mate70/interaction.log` document the sequence; `device.log` captures device logs.
+- Unrelated pre-existing working-tree changes were retained. No App publication,
+  PR merge or remote App push was performed.

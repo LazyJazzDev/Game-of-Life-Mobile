@@ -9,8 +9,8 @@
 #include <fstream>
 #include <future>
 
-#include "grassland/rhi/sha256.h"
-#include "grassland/rhi/shader_cache.h"
+#include "grassland/rhi/backend/backend_shader_cache.h"
+#include "grassland/util/sha256.h"
 
 namespace longmarch::harmony {
 namespace {
@@ -48,7 +48,7 @@ std::string Raw(NativeResourceManager *manager, const std::string &name) {
 }
 
 std::string Digest(const std::string &data) {
-  grassland::rhi::detail::SHA256 hash;
+  grassland::SHA256 hash;
   hash.Update(data);
   return hash.Finish();
 }
@@ -242,8 +242,8 @@ void Host::Execute(const std::string &json) {
     if (!ready_)
       throw std::runtime_error("Resources are still being prepared");
     // The app only reads the SPIR-V prepared offline (prepare_resources.py).
-    if (!grassland::rhi::ConfigureShaderCache(
-            {resources_ / "shaders", true, false, grassland::rhi::ShaderTargetPlatform::OHOS}))
+    if (!grassland::rhi::backend::ConfigureShaderCache(
+            {resources_ / "shaders", true, false, grassland::rhi::backend::ShaderTargetPlatform::OHOS}))
       throw std::runtime_error("Cannot configure shader cache");
     game_ = std::make_unique<DesktopGameSession>(grassland::rhi::BACKEND_API_VULKAN);
     // Agent templates are user-authored; no bundled construction library.

@@ -4,8 +4,8 @@
 #include "game/gpu/draw_shader_recipes.h"
 #include "game/gpu/shader_recipes.h"
 #include "grassland/rhi/backend/backend_shader.h"
+#include "grassland/rhi/backend/backend_shader_cache.h"
 #include "grassland/rhi/backend/backend_shader_compiler.h"
-#include "grassland/rhi/shader_cache.h"
 #include "grassland/util/virtual_file_system.h"
 
 using namespace grassland;
@@ -20,7 +20,8 @@ int main(int argc, char **argv) {
   const bool replay = std::string(argv[3]) == "replay";
   if (!replay && std::string(argv[3]) != "prepare")
     return 1;
-  if (!ConfigureShaderCache({argv[2], replay, false, ShaderTargetPlatform::OHOS}))
+  if (!grassland::rhi::backend::ConfigureShaderCache(
+          {argv[2], replay, false, grassland::rhi::backend::ShaderTargetPlatform::OHOS}))
     return 1;
   auto compile = [&](const char *file, const char *entry, ShaderStage stage, const PipelineLayoutDesc &layout,
                      const std::vector<InputAttributeDesc> &attributes,

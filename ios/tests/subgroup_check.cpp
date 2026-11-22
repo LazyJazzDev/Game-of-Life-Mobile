@@ -1,8 +1,8 @@
 #include <array>
 #include <iostream>
 
+#include "grassland/rhi/backend/backend_shader_cache.h"
 #include "grassland/rhi/rhi.h"
-#include "grassland/rhi/shader_cache.h"
 
 using namespace grassland::rhi;
 
@@ -10,7 +10,7 @@ int main(int argc, char **argv) {
   if (argc != 2)
     return 1;
   // Exercise the iOS conversion path on Metal, including its cache key.
-  ConfigureShaderCache({argv[1], false, true});
+  grassland::rhi::backend::ConfigureShaderCache({argv[1], false, true});
   ObjPtr<ICore> core = CreateCore(BACKEND_API_METAL);
   ObjPtr<IDevice> device = core ? core->CreateDeviceByAutoSelection() : nullptr;
   if (!device)

@@ -5,12 +5,12 @@
 #include <thread>
 
 #include "demos/DemoSession.h"
-#include "grassland/rhi/shader_cache.h"
+#include "grassland/rhi/backend/backend_shader_cache.h"
 
 int main(int argc, char **argv) {
   if (argc != 2)
     return 2;
-  grassland::rhi::ConfigureShaderCache({std::filesystem::path(argv[1]) / "shaders", true, true});
+  grassland::rhi::backend::ConfigureShaderCache({std::filesystem::path(argv[1]) / "shaders", true, true});
   DemoSession session(argv[1]);
   session.Resize(640, 800);
   session.Render();

@@ -11,7 +11,7 @@
 #include "game/game_of_life_gui.h"
 #include "game/gpu/tiled_life_storage.h"
 #include "game/simulation_clock.h"
-#include "grassland/rhi/shader_cache.h"
+#include "grassland/rhi/backend/backend_shader_cache.h"
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 
@@ -73,7 +73,7 @@ static void CheckListenerMutation() {
 int main(int argc, char **argv) {
   try {
     Check(argc == 2, "usage: gol_games_check <resources>");
-    grassland::rhi::ConfigureShaderCache({std::filesystem::path(argv[1]) / "shaders", true, true});
+    grassland::rhi::backend::ConfigureShaderCache({std::filesystem::path(argv[1]) / "shaders", true, true});
     CheckListenerMutation();
     GridView zoom_limits;
     zoom_limits.Zoom(1.0e-6f, glm::vec2{0}, 64.0f / 16384);
