@@ -1096,6 +1096,7 @@ struct Index {
       return response.length > 48000 ? '{"ok":false,"error":"script_result_too_large"}' : response;
     }
     if (name === 'template_save' || name === 'template_list' || name === 'template_info' || name === 'template_compose' || name === 'template_place') { args.action = name; return this.agentNative(args); }
+    if (name === 'canvas_fingerprint') { args.action = name; return this.agentNative(args); }
     if (name === 'canvas_save') { args.action = name; const result = await this.agentNative(args); this.refreshPatterns(); return result; }
     if (name === 'canvas_fit') { args.action = 'fit'; return this.agentNative(args); }
     if (name === 'canvas_summary') { args.action = 'summary'; return this.agentNative(args); }

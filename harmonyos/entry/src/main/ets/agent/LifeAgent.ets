@@ -34,6 +34,7 @@ export interface AgentActivity { title: string; detail: string; started: number;
 export class LifeAgent {
   private hasModelFeedback: boolean = false;
   private layoutNeedsSave: boolean = false;
+  private savedLayoutFingerprints: Set<string> = new Set<string>();
   key: string = '';
   readonly model: string = 'deepseek-flash';
   systemPrompt: string = '';
@@ -228,6 +229,7 @@ export class LifeAgent {
   async send(input: string): Promise<void> {
     if (this.busy || !this.key.trim() || !this.consent || !input.trim() || !this.systemPrompt) return;
     this.recoverHistory();
+    this.savedLayoutFingerprints.clear();
     this.hasModelFeedback = false;
     this.lines.push({role: 'user', text: input.trim()});
     this.progress = this.text('已收到你的任务，正在连接 Agent…', 'Task received. Connecting to the Agent…');
@@ -267,6 +269,10 @@ export class LifeAgent {
             if (args.work_brief?.trim()) this.reportBrief(args.work_brief);
             this.activity(this.toolProgress(call.function.name, args));
             if (call.function.name === 'task_complete') {
+              if (this.layoutNeedsSave && this.savedLayoutFingerprints.size) {
+                const current = JSON.parse(await this.execute('canvas_fingerprint', {})) as ToolResult;
+                if (current.ok && current.layout_fingerprint && this.savedLayoutFingerprints.has(current.layout_fingerprint)) this.layoutNeedsSave = false;
+              }
               const evidence: string[] = Array.isArray(args.evidence) ? args.evidence : typeof args.evidence === 'string' ? [args.evidence] : [];
               if (!args.summary?.trim() || !evidence.length || evidence.some(item => typeof item !== 'string' || !item.trim())) {
                 value = '{"ok":false,"error":"invalid_completion","next_action":"Provide summary as a nonempty string and evidence as a nonempty array of nonempty strings, each citing a successful tool result for a requirement."}';
@@ -289,7 +295,10 @@ export class LifeAgent {
           if (result.ok === true) {
             const args = JSON.parse(call.function.arguments) as AgentArgs;
             if (['canvas_edit', 'template_place'].includes(call.function.name)) this.layoutNeedsSave = true;
-            if (call.function.name === 'canvas_save') this.layoutNeedsSave = false;
+            if (call.function.name === 'canvas_save') {
+              this.layoutNeedsSave = false;
+              if (result.layout_fingerprint) this.savedLayoutFingerprints.add(result.layout_fingerprint);
+            }
             if (call.function.name === 'canvas_control' && ['reset', 'randomize'].includes(args.action ?? '')) this.layoutNeedsSave = false;
           }
           this.finishActivity(result.ok === false ? (result.error ?? 'tool_failed') : '');
@@ -307,6 +316,6 @@ export class LifeAgent {
     }
   }
 }
-interface ToolResult { ok?: boolean; error?: string; }
+interface ToolResult { ok?: boolean; error?: string; layout_fingerprint?: string; }
 
 interface TransportError { code?: number; }

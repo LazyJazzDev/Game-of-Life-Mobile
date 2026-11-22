@@ -211,6 +211,27 @@ function reply(message, finish = 'stop', terminate = true) {
   await transport.send('Report an observation');
   assert.equal(completionRounds,1,'a nonempty scalar observation is an unambiguous single evidence item');
   assert.equal(transport.lines.at(-1).text,'Verified');
+  for (const restored of [true, false]) {
+    const saved = new exportsObject.LifeAgent();saved.key='test';saved.consent=true;saved.systemPrompt='Saved-state test';
+    let fingerprint='initial',edits=0,turn=0;
+    saved.execute=async(name)=>{
+      if(name==='canvas_save' || name==='canvas_fingerprint')return JSON.stringify({ok:true,layout_fingerprint:fingerprint});
+      if(name==='canvas_edit')fingerprint=++edits===1?'saved':'changed';
+      if(name==='template_place')fingerprint=restored?'saved':'different';
+      return '{"ok":true}';
+    };
+    const names=['canvas_edit','canvas_save','canvas_edit','template_place','task_complete',...(restored?[]:['canvas_save','task_complete'])];
+    respond=async()=>{
+      assert.ok(turn<names.length,'restored-state completion must terminate');
+      const name=names[turn++];
+      return reply({tool_calls:[{id:'state-'+turn,function:{name,arguments:JSON.stringify({name:'Layout',summary:'Complete',evidence:['verified']})}}]});
+    };
+    await saved.send('Save, test and restore a construction');
+    assert.equal(turn,restored?5:7);
+    assert.equal(saved.trace.filter(t=>t.name==='canvas_save').length,restored?1:2);
+    assert.equal(saved.trace.some(t=>JSON.parse(t.result).error==='layout_save_required'),!restored);
+  }
+  console.log('PASS restored saved content avoids duplicate save; changed content still requires saving');
   suiteFinished=true;
   console.log('PASS DeepSeek SSE UTF-8/tool fragments, reasoning replay, completion recovery, cancellation, retained context, consent and HTTP errors');
 })().catch(e=>{console.error(e);process.exit(1);});

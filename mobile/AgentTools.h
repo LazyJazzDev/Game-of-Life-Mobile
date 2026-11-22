@@ -28,6 +28,21 @@ inline std::string Execute(life_demo::GameOfLife &game,
     return std::isfinite(v);
   };
   std::string action = d["action"].GetString();
+  auto layout_fingerprint = [&]() -> std::string {
+    uint64_t population = 0, hash = 0;
+    if (!game.AgentRegionSummary(-8192, -8192, 16384, 16384, population, hash))
+      return {};
+    return std::string("16384:") + (game.GetAgentState().periodic ? "periodic:" : "bounded:") +
+           std::to_string(population) + ":" + std::to_string(hash);
+  };
+  // Host-only completion check, not a model tool. Saving and fingerprinting run
+  // in one render-thread command, so evolution cannot advance between them.
+  if (action == "canvas_fingerprint") {
+    const auto fingerprint = layout_fingerprint();
+    if (fingerprint.empty())
+      return R"({"ok":false,"error":"canvas_unavailable"})";
+    return "{\"ok\":true,\"layout_fingerprint\":\"" + fingerprint + "\"}";
+  }
   if (action == "canvas_save") {
     if (!d.HasMember("name") || !d["name"].IsString() || patterns_directory.empty())
       return R"({"ok":false,"error":"invalid_name_or_storage_unavailable"})";
@@ -59,6 +74,11 @@ inline std::string Execute(life_demo::GameOfLife &game,
     writer.String(name.c_str());
     writer.Key("location");
     writer.String("My Patterns");
+    const auto fingerprint = layout_fingerprint();
+    if (!fingerprint.empty()) {
+      writer.Key("layout_fingerprint");
+      writer.String(fingerprint.c_str());
+    }
     writer.EndObject();
     return output.GetString();
   }

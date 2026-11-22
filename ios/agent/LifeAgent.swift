@@ -25,6 +25,7 @@ struct AgentActivity: Identifiable {
   private let key: String
   private var hasModelFeedback = false
   private var layoutNeedsSave = false
+  private var savedLayoutFingerprints = Set<String>()
   private let model = "deepseek-flash"
   private let initialReasoningEffort: String = {
     #if targetEnvironment(simulator) || GOL_AGENT_DIAGNOSTICS
@@ -137,6 +138,7 @@ struct AgentActivity: Identifiable {
     let input=input.trimmingCharacters(in:.whitespacesAndNewlines)
     guard !busy, !input.isEmpty, !key.isEmpty, consent else { return }
     recoverHistory()
+    savedLayoutFingerprints.removeAll()
     messages.append(AgentMessage(role:"user",text:input));busy=true;outcome=""
     taskFinished=false;waitingForUser=false;hasModelFeedback=false
     liveResponse="";activities=[];startedAt=Date();progress=text("已收到你的任务，正在连接 Agent…","Task received. Connecting to the Agent…")
@@ -425,7 +427,10 @@ struct AgentActivity: Identifiable {
     let result = try await performTool(name,args)
     if let object = (try? JSONSerialization.jsonObject(with:Data(result.utf8))) as? [String:Any], object["ok"] as? Bool == true {
       if ["canvas_edit","template_place"].contains(name) { layoutNeedsSave = true }
-      if name == "canvas_save" { layoutNeedsSave = false }
+      if name == "canvas_save" {
+        layoutNeedsSave = false
+        if let fingerprint=object["layout_fingerprint"] as? String, !fingerprint.isEmpty { savedLayoutFingerprints.insert(fingerprint) }
+      }
       if name == "canvas_control", let action=args["action"] as? String, ["reset","randomize"].contains(action) { layoutNeedsSave = false }
     }
     return result
@@ -433,6 +438,12 @@ struct AgentActivity: Identifiable {
 
   private func performTool(_ name:String,_ args:[String:Any]) async throws -> String {
     if name == "task_complete" {
+      if layoutNeedsSave && !savedLayoutFingerprints.isEmpty {
+        let current=try await execute("canvas_fingerprint",[:])
+        if let object=(try? JSONSerialization.jsonObject(with:Data(current.utf8))) as? [String:Any],
+          object["ok"] as? Bool == true, let fingerprint=object["layout_fingerprint"] as? String,
+          savedLayoutFingerprints.contains(fingerprint) { layoutNeedsSave=false }
+      }
       if layoutNeedsSave { return "{\"ok\":false,\"error\":\"layout_save_required\",\"next_action\":\"Choose a layout name and call canvas_save. If name_exists, rename and retry. Then call task_complete.\"}" }
       let completionEvidence = args["evidence"] as? [String] ?? (args["evidence"] as? String).map { [$0] }
       guard let summary=args["summary"] as? String, !summary.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty, let evidence=completionEvidence, !evidence.isEmpty, evidence.allSatisfy({ !$0.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty }) else { return "{\"ok\":false,\"error\":\"invalid_completion\",\"next_action\":\"Provide summary as a nonempty string and evidence as a nonempty array of nonempty strings, each citing a successful tool result for a requirement.\"}" }
@@ -520,7 +531,7 @@ struct AgentActivity: Identifiable {
     case "canvas_edit":payload["action"]="edit"
     case "canvas_summary":payload["action"]="summary"
     case "canvas_fit":payload["action"]="fit"
-    case "template_save","template_list","template_info","template_compose","template_place","canvas_save":payload["action"]=name
+    case "template_save","template_list","template_info","template_compose","template_place","canvas_save","canvas_fingerprint":payload["action"]=name
     default:throw AgentFailure.invalidResponse
     }
     return try await native(payload)
