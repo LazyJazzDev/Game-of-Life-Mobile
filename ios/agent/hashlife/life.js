@@ -236,13 +236,14 @@ LifeUniverse.prototype.uncache = function(also_quick)
     {
         var node = this.hashmap[i];
 
-        if(node !== undefined)
+        // Every collision-chain entry may still be reachable from the root.
+        // Preserve interning links and invalidate each node, not just the head.
+        while(node !== undefined)
         {
             node.cache = null;
-            node.hashmap_next = undefined;
-
             if(also_quick)
                 node.quick_cache = null;
+            node = node.hashmap_next;
         }
     }
 };

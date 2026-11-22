@@ -23,3 +23,14 @@ for(let trial=0;trial<100;trial++) {
 assert.deepEqual(engineLife.encodeRLE([]),{rle:'x = 0, y = 0, rule = B3/S23\n!',origin:[0,0]});
 assert.throws(()=>engineLife.encodeRLE([[NaN,0]]));
 console.log('PASS RLE codecs: compressed empty rows, headers, malformed input, 100 sparse signed-coordinate round trips');
+// Interning must survive a step/rule change even when multiple nodes have the
+// same hash. Losing collision links leaves reachable nodes with stale caches.
+const universe=new LifeUniverse();universe.calc_hash=()=>0;universe.clear_pattern();
+const a=universe.create_tree(universe.true_leaf,universe.false_leaf,universe.false_leaf,universe.false_leaf);
+const b=universe.create_tree(universe.false_leaf,universe.true_leaf,universe.false_leaf,universe.false_leaf);
+const parent=universe.create_tree(a,b,b,a);
+universe.set_step(1);
+assert.equal(universe.create_tree(a,b,b,a),parent,'step change must preserve canonical identity through collisions');
+universe.set_rules((1<<2)|(1<<3),(1<<3)|(1<<6));
+assert.equal(universe.create_tree(a,b,b,a),parent,'rule change must preserve canonical identity through collisions');
+console.log('PASS colliding HashLife nodes remain interned across step and rule changes');
