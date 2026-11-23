@@ -11,6 +11,7 @@
 #include "grassland/rhi/backend/metal/metal_device.h"
 #include "grassland/rhi/backend/metal/metal_image.h"
 #include "grassland/rhi/backend/metal/metal_queue.h"
+#include "grassland/rhi/native/native_metal.h"
 
 @implementation DemoRenderer {
   MTKView *_view;
@@ -134,9 +135,10 @@
             NSLog(@"Canvas storage: %@", storageError);
           }
         }
-        auto core =
-            grassland::rhi::QueryInterfacePtr<grassland::rhi::backend::metal::IMetalDevice>(self->_session->Device());
-        id<MTLDevice> device = (__bridge id<MTLDevice>)core->NativeDevice();
+        MTL::Device *nativeDevice = grassland::rhi::GetNativeMetalDevice(self->_session->Device());
+        if (!nativeDevice)
+          throw std::runtime_error("The RHI device does not provide Metal interop");
+        id<MTLDevice> device = (__bridge id<MTLDevice>)nativeDevice;
         NSString *source =
             @"#include <metal_stdlib>\nusing namespace metal;\n"
              "struct V{float4 p [[position]];float2 uv;};\n"
@@ -454,6 +456,8 @@
           [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
           [encoder endEncoding];
           [command presentDrawable:drawable];
+          // PresentMetalDrawable performs a synchronous same-format copy. This
+          // sampling/color pass instead retains asynchronous presentation.
           // The presentation and game commands share one ordered Metal queue.
           // The next frame may update CPU state while this one is presenting;
           // Metal retains the encoded textures/pipeline until completion.

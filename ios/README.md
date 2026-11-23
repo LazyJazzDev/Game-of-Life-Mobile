@@ -148,7 +148,11 @@ drive the app without touch input. Results are written to the app's Documents.
 
 The iOS shader bundle uses Tier 1 argument buffers so it also runs in the iOS
 simulator. The native Metal command queue presents the RHI image after rendering
-on the same queue. Shader preparation includes preprocessed source, SPIR-V and MSL;
+on the same queue. Device access uses `GetNativeMetalDevice` from
+`grassland/rhi/native/native_metal.h`, returning a borrowed `MTL::Device*`;
+Objective-C++ converts it with `__bridge` without taking ownership. The host
+keeps its asynchronous sampling/color pass: `PresentMetalDrawable` is a
+synchronous same-format copy and does not replace that pass. Shader preparation includes preprocessed source, SPIR-V and MSL;
 regenerate `GameResources` whenever the LongMarch shaders or pipeline layouts change.
 
 ### Deterministic store capture
