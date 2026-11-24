@@ -17,7 +17,7 @@ logic must be changed here, not in LongMarch demos.
 
 - `game/`: shared GoL computation, rendering, shaders, controls, patterns and licenses.
 - `LongMarch/`: general RHI/util dependency and mobile build support (submodule, branch
-  `mobile-bridge`). Clone with `git submodule update --init LongMarch`; the
+  `main`). Clone with `git submodule update --init LongMarch`; the
   submodule's own submodules (LongMarch assets) are not needed.
 - `ios/`: SwiftUI app, Metal host and resource preparation.
 - `harmonyos/`: DevEco project with the ArkUI page and Vulkan host.
