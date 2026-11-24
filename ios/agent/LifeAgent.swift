@@ -17,16 +17,23 @@ struct AgentActivity: Identifiable {
 
 @MainActor final class LifeAgent: ObservableObject {
   @Published var messages: [AgentMessage] = []
+  @Published var canvasBounds = CGRect(x:0,y:0,width:1,height:1)
+  @Published var rulerInset: Double = 0
   @Published var progress = ""
   @Published var busy = false
   @Published var liveResponse = ""
   @Published var activities: [AgentActivity] = []
   @Published var startedAt = Date()
-  private let key: String
+  @Published private(set) var provider = AgentProvider(rawValue: UserDefaults.standard.string(forKey:"agent.provider") ?? "") ?? .deepseek
+  @Published private(set) var models: [String] = []
+  @Published var model = ""
+  @Published var configurationError = ""
+  @Published private(set) var keyReady = false
+  private var key: String { AgentKeyStore.read(provider) }
+  private var modelRequest: Task<Void,Never>?
   private var hasModelFeedback = false
   private var layoutNeedsSave = false
   private var savedLayoutFingerprints = Set<String>()
-  private let model = "deepseek-flash"
   private let initialReasoningEffort: String = {
     #if targetEnvironment(simulator) || GOL_AGENT_DIAGNOSTICS
     if ProcessInfo.processInfo.environment["LONGMARCH_AGENT_EFFORT"] == "low" { return "low" }
@@ -50,8 +57,24 @@ struct AgentActivity: Identifiable {
   func text(_ zh: String, _ en: String) -> String { chinese ? zh : en }
 
   init() {
-    let file = Bundle.main.url(forResource: "AgentCredential", withExtension: "key")
-    key = file.flatMap { try? String(contentsOf: $0, encoding: .utf8) }?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    #if targetEnvironment(simulator) || GOL_AGENT_DIAGNOSTICS
+    // Explicit development-only, one-shot import through the app data container.
+    // Never package this file or include a credential in launch arguments/logs.
+    let diagnostic = FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0].appendingPathComponent("AgentProviderTest.json")
+    if let data=try? Data(contentsOf:diagnostic) {
+      defer { try? FileManager.default.removeItem(at:diagnostic) }
+      if let value=(try? JSONSerialization.jsonObject(with:data)) as? [String:String],
+         let raw=value["provider"], let selected=AgentProvider(rawValue:raw), let secret=value["key"],
+         AgentKeyStore.save(secret,for:selected) {
+        provider=selected
+        UserDefaults.standard.set(raw,forKey:"agent.provider")
+        if let model=value["model"] { UserDefaults.standard.set(model,forKey:"agent.model."+raw) }
+      }
+    }
+    #endif
+    keyReady = !key.isEmpty
+    model = UserDefaults.standard.string(forKey:"agent.model."+provider.rawValue) ?? ""
+    if keyReady { refreshModels() }
     research.visualChanged = { [weak self] frame in self?.queuePreview(frame) }
     #if targetEnvironment(simulator) || GOL_AGENT_DIAGNOSTICS
     if ProcessInfo.processInfo.environment["LONGMARCH_PREVIEW_SELFTEST"] == "1" {
@@ -97,7 +120,66 @@ struct AgentActivity: Identifiable {
 
   }
 
-  var available: Bool { !key.isEmpty }
+  var available: Bool { keyReady && !model.isEmpty }
+
+  func selectProvider(_ value: AgentProvider) {
+    guard value != provider else { return }
+    cancel(); modelRequest?.cancel()
+    provider=value; consent=false; history=[]; models=[]; configurationError=""
+    UserDefaults.standard.set(value.rawValue,forKey:"agent.provider")
+    model=UserDefaults.standard.string(forKey:"agent.model."+value.rawValue) ?? ""
+    keyReady = !key.isEmpty
+    if keyReady { refreshModels() }
+  }
+  func selectModel(_ value: String) {
+    guard value != model else { return }
+    cancel(); history=[]; model=value
+    UserDefaults.standard.set(value,forKey:"agent.model."+provider.rawValue)
+  }
+  func saveKey(_ value: String) -> Bool {
+    guard AgentKeyStore.save(value,for:provider) else {
+      configurationError=text("无法安全保存密钥，请重试。","Could not securely save the key. Please retry."); return false
+    }
+    cancel(); history=[]; keyReady = !key.isEmpty; configurationError=""
+    if keyReady { refreshModels() }
+    return true
+  }
+  func deleteKey() {
+    guard AgentKeyStore.delete(provider) else {
+      configurationError=text("删除密钥失败，请重试。","Could not delete the key. Please retry."); return
+    }
+    cancel(); modelRequest?.cancel(); keyReady=false; consent=false; models=[]; model=""; history=[]
+  }
+  func refreshModels() {
+    modelRequest?.cancel()
+    let selected=provider, credential=key
+    modelRequest=Task {
+      do {
+        var request=URLRequest(url:URL(string:selected.baseURL+"/models")!)
+        request.timeoutInterval=30
+        request.setValue("Bearer \(credential)",forHTTPHeaderField:"Authorization")
+        let (data,response)=try await URLSession.shared.data(for:request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw AgentFailure.http((response as? HTTPURLResponse)?.statusCode ?? 0) }
+        let object=try JSONSerialization.jsonObject(with:data) as? [String:Any]
+        let entries=object?["data"] as? [[String:Any]] ?? []
+        let ids=entries.compactMap { $0["id"] as? String }.filter { id in
+          selected == .deepseek || ((id.hasPrefix("gpt-") || id.hasPrefix("o3") || id.hasPrefix("o4")) &&
+            !["audio","realtime","transcribe","image","tts","codex","search","deep-research","-pro"].contains(where:id.contains))
+        }.sorted()
+        try Task.checkCancellation()
+        guard provider == selected else { return }
+        models=ids
+        if !ids.contains(model) {
+          let preferred = selected == .deepseek ? ["deepseek-flash"] : ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-5.4"]
+          model = preferred.first(where:ids.contains) ?? ids.last ?? ""
+        }
+        UserDefaults.standard.set(model,forKey:"agent.model."+selected.rawValue)
+        configurationError=ids.isEmpty ? text("此密钥没有可用的对话模型。","No chat models are available for this key.") : ""
+      } catch {
+        if !Task.isCancelled { configurationError=text("获取模型列表失败，请检查密钥及网络。","Could not load models. Check your key and connection.") }
+      }
+    }
+  }
 
   private func recoverHistory() {
     var index=0
@@ -136,7 +218,7 @@ struct AgentActivity: Identifiable {
 
   func send(_ input: String) {
     let input=input.trimmingCharacters(in:.whitespacesAndNewlines)
-    guard !busy, !input.isEmpty, !key.isEmpty, consent else { return }
+    guard !busy, !input.isEmpty, available, consent else { return }
     recoverHistory()
     savedLayoutFingerprints.removeAll()
     messages.append(AgentMessage(role:"user",text:input));busy=true;outcome=""
@@ -287,7 +369,7 @@ struct AgentActivity: Identifiable {
   }
 
   private func completion(_ tools:Any, reasoningEffort:String) async throws -> [String:Any] {
-    var request=URLRequest(url:URL(string:"https://api.deepseek.com/chat/completions")!)
+    var request=URLRequest(url:URL(string:provider.baseURL+(provider == .openai ? "/responses" : "/chat/completions"))!)
     request.httpMethod="POST"
     // No practical reasoning deadline; connection setup is guarded separately.
     let configuration=URLSessionConfiguration.ephemeral
@@ -315,8 +397,13 @@ struct AgentActivity: Identifiable {
     }
     let historySize=try JSONSerialization.data(withJSONObject:history).count
     guard historySize <= 2*1024*1024 else { throw AgentFailure.contextLimit }
-    request.httpBody=try JSONSerialization.data(withJSONObject:["model":model,"messages":history,"tools":tools,
-      "thinking":["type":"enabled"],"reasoning_effort":reasoningEffort,"max_tokens":32768,"stream":true])
+    var body: [String:Any] = ["model":model,"messages":history,"tools":tools,"stream":true]
+    if provider == .deepseek {
+      body["thinking"]=["type":"enabled"]; body["reasoning_effort"]=reasoningEffort; body["max_tokens"]=32768
+    } else {
+      body=OpenAIResponses.body(model:model,history:history,tools:tools,effort:reasoningEffort)
+    }
+    request.httpBody=try JSONSerialization.data(withJSONObject:body)
     do {
     let (bytes,response)=try await session.bytes(for:request)
     connected=true;connectionWatch.cancel()
@@ -333,8 +420,29 @@ struct AgentActivity: Identifiable {
       guard line.hasPrefix("data: ") else { continue }
       let raw=String(line.dropFirst(6))
       if raw=="[DONE]" { finished=true;break }
-      guard let data=raw.data(using:.utf8),let event=try JSONSerialization.jsonObject(with:data) as? [String:Any],
-        let choices=event["choices"] as? [[String:Any]],let choice=choices.first,
+      guard let data=raw.data(using:.utf8),let event=try JSONSerialization.jsonObject(with:data) as? [String:Any] else { continue }
+      if provider == .openai {
+        accepted=true
+        let type=event["type"] as? String ?? ""
+        if type == "response.output_text.delta", let part=event["delta"] as? String {
+          content+=part; updateBrief(content)
+          if Date().timeIntervalSince(lastUIUpdate)>0.1 { liveResponse=content;lastUIUpdate=Date() }
+        }
+        if type == "response.incomplete" { throw AgentFailure.truncated }
+        if type == "response.failed" || type == "error" { throw AgentFailure.invalidResponse }
+        if type == "response.completed" {
+          guard let response=event["response"] as? [String:Any], response["status"] as? String == "completed" else { throw AgentFailure.invalidResponse }
+          for item in response["output"] as? [[String:Any]] ?? [] where item["type"] as? String == "function_call" {
+            guard let id=item["call_id"] as? String, let name=item["name"] as? String,
+                  let arguments=item["arguments"] as? String else { throw AgentFailure.invalidResponse }
+            calls[calls.count]=["id":id,"type":"function","function":["name":name,"arguments":arguments]]
+          }
+          finished=true
+        }
+        if content.utf8.count > 256*1024 { throw AgentFailure.truncated }
+        continue
+      }
+      guard let choices=event["choices"] as? [[String:Any]],let choice=choices.first,
         let delta=choice["delta"] as? [String:Any] else { continue }
       if !accepted {
         accepted=true
@@ -368,7 +476,8 @@ struct AgentActivity: Identifiable {
     }
     guard finished else { throw AgentFailure.invalidResponse }
     liveResponse=content
-    var result: [String:Any] = ["role":"assistant","content":content,"reasoning_content":reasoning]
+    var result: [String:Any] = ["role":"assistant","content":content]
+    if provider == .deepseek { result["reasoning_content"]=reasoning }
     if !calls.isEmpty { result["tool_calls"]=calls.keys.sorted().compactMap { calls[$0] } }
     return result
     } catch {
@@ -560,6 +669,7 @@ struct AgentPanel: View {
   @ObservedObject var agent:LifeAgent
   @State private var input=""
   @State private var settings=false
+  @State private var keyInput=""
   @FocusState private var focused:Bool
   var body:some View {
     VStack(spacing:12) {
@@ -578,19 +688,39 @@ struct AgentPanel: View {
       }
       VStack(spacing:0) {
         HStack {
-          Text("Life Agent").font(.headline)
-          Spacer()
-          Button { settings.toggle() } label:{Image(systemName:"hand.raised")}.accessibilityLabel(agent.text("数据使用设置","Data use settings"))
+          Button { keyInput="";settings=true } label:{Image(systemName:"gearshape")}
+            .accessibilityLabel(agent.text("API 密钥设置","API key settings"))
+          Menu {
+            ForEach(AgentProvider.allCases) { provider in
+              Button(provider.title) { agent.selectProvider(provider); if !agent.keyReady { keyInput="";settings=true } }
+            }
+          } label: { Label(agent.provider.title,systemImage:"chevron.down") }
+          Menu {
+            ForEach(agent.models,id:\.self) { model in Button(model) { agent.selectModel(model) } }
+            Button(agent.text("刷新模型","Refresh models")) { agent.refreshModels() }
+          } label: { Label(agent.model.isEmpty ? agent.text("选择模型","Select model") : agent.model,systemImage:"chevron.down").lineLimit(1) }
+          .disabled(!agent.keyReady || agent.busy)
+          Spacer(minLength:0)
         }.padding()
+        if !agent.keyReady {
+          VStack(spacing:12) {
+            Image(systemName:"lock.fill").font(.title2)
+            Text(agent.text("请先提供 ","Add your ")+agent.provider.title+agent.text(" API Key 以使用助手。"," API key to use the assistant."))
+            Button(agent.text("设置 API Key","Set API key")) { keyInput="";settings=true }
+          }.frame(maxWidth:.infinity,maxHeight:.infinity).padding()
+        } else {
         ScrollViewReader { reader in
           ScrollView {
             LazyVStack(alignment:.leading,spacing:16) {
               if agent.messages.isEmpty { Text(agent.text("试试：放置一艘滑翔机，运行四代，看看它移动到了哪里。","Try placing a glider, advancing four generations, and checking where it moved.")).foregroundStyle(.secondary) }
               ForEach(agent.messages) { message in
-                VStack(alignment:.leading,spacing:4) {
-                  Text(message.role=="user" ? agent.text("你","You") : "Life Agent").font(.caption).foregroundStyle(.secondary)
+                VStack(alignment:message.role == "user" ? .trailing : .leading,spacing:4) {
+                  Text(message.role=="user" ? agent.text("我","Me") : "Life Agent").font(.caption).foregroundStyle(.secondary)
                   Text(message.text).textSelection(.enabled)
-                }.id(message.id)
+                    .padding(message.role == "user" ? 12 : 0)
+                    .background(message.role == "user" ? Color.accentColor.opacity(0.18) : Color.clear,
+                                in:RoundedRectangle(cornerRadius:16))
+                }.frame(maxWidth:.infinity,alignment:message.role == "user" ? .trailing : .leading).id(message.id)
               }
               if !agent.liveResponse.isEmpty {
                 Text(agent.liveResponse).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading)
@@ -601,6 +731,8 @@ struct AgentPanel: View {
             .onChange(of:agent.messages.count) { _,_ in DispatchQueue.main.async { reader.scrollTo("agent-current",anchor:.bottom) } }
             .onChange(of:agent.liveResponse) { _,_ in DispatchQueue.main.async { reader.scrollTo("agent-current",anchor:.bottom) } }
         }
+        }
+        if !agent.configurationError.isEmpty { Text(agent.configurationError).font(.caption).foregroundStyle(.orange).padding(.horizontal) }
         Divider()
         HStack(alignment:.bottom) {
           TextField(agent.text("描述你想探索的结构…","Describe what you want to explore…"),text:$input,axis:.vertical)
@@ -613,15 +745,25 @@ struct AgentPanel: View {
               .disabled(input.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || !agent.available || !agent.consent)
               .accessibilityLabel(agent.text("发送","Send"))
           }
-        }.padding()
+        }.padding().disabled(!agent.keyReady)
       }.background(.regularMaterial,in:RoundedRectangle(cornerRadius:24))
     }.padding(12)
       .onAppear { if !agent.available || !agent.consent { settings=true } else { focused=true } }
       .sheet(isPresented:$settings) {
         NavigationStack {
           Form {
-            Toggle(agent.text("允许将消息及必要的画布数据发送给 DeepSeek","Allow sending messages and necessary canvas data to DeepSeek"),isOn:$agent.consent)
-            Text(agent.text("仅在使用助手时联网，使用应用配置的 DeepSeek 服务；不会上传完整画布。","Only the assistant uses the configured DeepSeek service. The full canvas is not uploaded.")).font(.footnote)
+            Section(agent.provider.title) {
+              SecureField(agent.keyReady ? agent.text("输入新密钥以替换","Enter a replacement key") : "API Key",text:$keyInput)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+              Link(agent.text("获取 API Key","Get an API key"),destination:agent.provider.keyURL)
+              Button(agent.text("保存密钥","Save key")) {
+                if agent.saveKey(keyInput) { keyInput="" }
+              }.disabled(keyInput.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+              if agent.keyReady { Button(agent.text("删除密钥","Delete key"),role:.destructive) { agent.deleteKey();keyInput="" } }
+            }
+            Toggle(agent.text("允许将消息及必要的画布数据发送给 ","Allow messages and necessary canvas data to be sent to ")+agent.provider.title,isOn:$agent.consent)
+            Text(agent.text("密钥仅保存在此设备的安全存储中，不内置应用密钥。仅使用助手时向所选服务商发送请求，费用由你的 API 账户承担。","Your key stays in this device’s secure storage. Requests go to the selected provider only when using the assistant and are billed to your API account.")).font(.footnote)
+            if !agent.configurationError.isEmpty { Text(agent.configurationError).foregroundStyle(.orange) }
           }.navigationTitle(agent.text("助手设置","Agent settings"))
             .toolbar { Button(agent.text("完成","Done")) { settings=false } }
         }.presentationDetents([.medium])

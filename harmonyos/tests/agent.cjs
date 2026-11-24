@@ -11,12 +11,14 @@ let respond, destroyed = 0, requests = [];
 const http = { RequestMethod: { POST:'POST' }, createHttp() {
   const handlers = {};
   return { on(event, handler) { handlers[event] = handler; }, async requestInStream(url, options) {
-    assert.equal(url,'https://api.deepseek.com/chat/completions');
+    assert.ok(['https://api.deepseek.com/chat/completions','https://api.openai.com/v1/responses'].includes(url));
     activeHandlers=handlers;
     assert.equal(options.connectTimeout,30000);
     assert.equal(options.readTimeout,0,'reasoning must not have a fixed read deadline');
     const requestBody=JSON.parse(options.extraData);
-    assert.equal(requestBody.thinking.type,'enabled');assert.ok(Array.isArray(requestBody.messages));assert.ok(!('input' in requestBody));
+    if(url.includes('deepseek')) assert.equal(requestBody.thinking.type,'enabled');
+    else { assert.ok(!('thinking' in requestBody));assert.equal(requestBody.max_output_tokens,32768);assert.equal(requestBody.store,false); }
+    assert.ok(Array.isArray(url.includes('deepseek') ? requestBody.messages : requestBody.input));
     assert.ok(requests.length < 1200, "fixture exhausted: unexpected nonterminating tool loop");
     requests.push(requestBody);
     const response = await respond();
@@ -32,6 +34,12 @@ const http = { RequestMethod: { POST:'POST' }, createHttp() {
 class Decoder { constructor() { this.value = new TextDecoder(); } decodeToString(bytes, options) { return this.value.decode(bytes, options); } }
 const exportsObject = {};
 vm.runInNewContext(output, {exports:exportsObject, require(name) {return name === '@kit.ArkTS' ? {util:{TextDecoder:Decoder}} : {http};}, setInterval,clearInterval,Date});
+function fixtureAgent() {
+  const agent=new exportsObject.LifeAgent();
+  assert.equal(agent.model,'','model selection must come from user configuration');
+  agent.model='deepseek-flash';
+  return agent;
+}
 function reply(message, finish = 'stop', terminate = true) {
   if (terminate && !message.tool_calls?.length && message.content) message = {...message, tool_calls:[{id:'done',function:{name:'task_complete',arguments:JSON.stringify({summary:message.content,evidence:['test observation']})}}]};
   const events=[];
@@ -46,7 +54,7 @@ function reply(message, finish = 'stop', terminate = true) {
   return {status:200,body:events.map(e=>'data: '+JSON.stringify(e)).join('\n\n')+'\n\ndata: [DONE]\n\n'};
 }
 (async () => {
-  const a = new exportsObject.LifeAgent(); a.key='local-test-key'; a.consent=true; a.systemPrompt='Generic test agent';
+  const a = fixtureAgent(); a.model='deepseek-flash'; a.key='local-test-key'; a.consent=true; a.systemPrompt='Generic test agent';
   let called=0,pending,sawLive=false;
   a.changed=()=>{if(a.liveResponse.includes('已暂停')) sawLive=true;};
   a.execute=async()=>{called++;return '{"ok":true}';};
@@ -101,7 +109,7 @@ function reply(message, finish = 'stop', terminate = true) {
   respond=async()=>({status:200,body:'data: '+JSON.stringify({type:'response.failed',response:{status:'failed'}})+'\n\n'});
   await a.send('server failed');assert.equal(a.progress,'请求失败');assert.equal(continued,beforeFailureCalls);
   // Network failure must preserve the original objective and completed tool results.
-  const resumed = new exportsObject.LifeAgent(); resumed.key='local-test-key'; resumed.consent=true; resumed.systemPrompt='Generic research agent';
+  const resumed = fixtureAgent(); resumed.key='local-test-key'; resumed.consent=true; resumed.systemPrompt='Generic research agent';
   round=0;resumed.execute=async()=>'{"ok":true,"document":"work_saved"}';
   respond=async()=>{
     if(++round===1) return reply({tool_calls:[{id:'saved',function:{name:'research_write',arguments:'{}'}}]},'tool_calls');
@@ -137,7 +145,7 @@ function reply(message, finish = 'stop', terminate = true) {
   assert.ok(!sent.some(m=>['edit1','edit2'].includes(m.tool_call_id)));
   // Confirmation stays inside the same tool loop. Completion cannot bypass a
   // saved layout, and a name collision goes back to the model for renaming.
-  const workflow = new exportsObject.LifeAgent(); workflow.key='test'; workflow.consent=true; workflow.systemPrompt='Workflow test';
+  const workflow = fixtureAgent(); workflow.key='test'; workflow.consent=true; workflow.systemPrompt='Workflow test';
   let confirm, ready; const waitingConfirmation=new Promise(resolve=>{ready=resolve;});
   const savedNames=[];let saveAttempts=0;round=0;requests=[];
   workflow.execute=async(name,args)=>{
@@ -167,7 +175,7 @@ function reply(message, finish = 'stop', terminate = true) {
   console.log('PASS confirmation continuation, declined action, mandatory save and model-selected rename');
   a.consent=false;const before=requests.length;await a.send('no consent');assert.equal(requests.length,before);assert.ok(destroyed>0);
   assert.ok(requests[0].model==='deepseek-flash');
-  const transport=new exportsObject.LifeAgent();transport.key='test';transport.consent=true;transport.systemPrompt='Test';
+  const transport=fixtureAgent();transport.key='test';transport.consent=true;transport.systemPrompt='Test';
   let resolveResponse;
   respond=()=>new Promise(resolve=>{resolveResponse=resolve;});
   let sawReceipt=false;
@@ -212,7 +220,7 @@ function reply(message, finish = 'stop', terminate = true) {
   assert.equal(completionRounds,1,'a nonempty scalar observation is an unambiguous single evidence item');
   assert.equal(transport.lines.at(-1).text,'Verified');
   for (const restored of [true, false]) {
-    const saved = new exportsObject.LifeAgent();saved.key='test';saved.consent=true;saved.systemPrompt='Saved-state test';
+    const saved = fixtureAgent();saved.key='test';saved.consent=true;saved.systemPrompt='Saved-state test';
     let fingerprint='initial',edits=0,turn=0;
     saved.execute=async(name)=>{
       if(name==='canvas_save' || name==='canvas_fingerprint')return JSON.stringify({ok:true,layout_fingerprint:fingerprint});
@@ -232,6 +240,25 @@ function reply(message, finish = 'stop', terminate = true) {
     assert.equal(saved.trace.some(t=>JSON.parse(t.result).error==='layout_save_required'),!restored);
   }
   console.log('PASS restored saved content avoids duplicate save; changed content still requires saving');
+  const openai=fixtureAgent();
+  openai.provider='openai';openai.baseURL='https://api.openai.com/v1';openai.model='gpt-5.2';
+  openai.key='local-test-key';openai.consent=true;openai.systemPrompt='Generic test';
+  openai.execute=async()=>'{"ok":true}'; requests=[];let openaiRound=0;
+  respond=async()=> {
+    const first=++openaiRound===1;
+    const output=first ? [{type:'function_call',call_id:'read',name:'canvas_state',arguments:'{}'}] :
+      [{type:'function_call',call_id:'finish',name:'task_complete',arguments:JSON.stringify({summary:'Verified',evidence:['canvas inspection']})}];
+    const events=[{type:'response.created'}, ...(first?[]:[{type:'response.output_text.delta',delta:'Verified'}]),
+      {type:'response.completed',response:{status:'completed',output}}];
+    return {status:200,body:events.map(e=>'data: '+JSON.stringify(e)+'\n\n').join('')};
+  };
+  await openai.send('Inspect the canvas');
+  assert.equal(openai.lines.at(-1).text,'Verified');
+  assert.equal(requests[0].model,'gpt-5.2');
+  assert.ok(requests[1].input.every(m=>!('reasoning_content' in m)));
+  assert.equal(requests[1].input.at(-1).call_id,'read');
+  assert.equal(requests[1].input.at(-1).type,'function_call_output');
+  console.log('PASS OpenAI tool loop and provider-specific request fields');
   suiteFinished=true;
   console.log('PASS DeepSeek SSE UTF-8/tool fragments, reasoning replay, completion recovery, cancellation, retained context, consent and HTTP errors');
 })().catch(e=>{console.error(e);process.exit(1);});

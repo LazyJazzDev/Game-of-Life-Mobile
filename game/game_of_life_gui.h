@@ -44,6 +44,8 @@ class GameOfLife : public Application {
   };
 
   AgentState GetAgentState() const;
+  glm::vec4 CanvasBounds() const;
+  float CanvasRulerInset() const;
   bool AgentControl(const std::string &action, double value, double x, double y);
   bool AgentEdit(const std::vector<glm::ivec3> &cells);
   // One validated, render-thread batch; rectangles are x/y/width/height.

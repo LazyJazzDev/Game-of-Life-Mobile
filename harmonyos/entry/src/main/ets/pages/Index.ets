@@ -1,3 +1,5 @@
+import { preferences } from '@kit.ArkData';
+import { AGENT_PROVIDERS, AgentKeyStore, agentModels } from '../agent/AgentProvider';
 import { AgentResearch, ResearchResult, ResearchValue } from '../agent/AgentResearch';
 import { util } from '@kit.ArkTS';
 import { LifeAgent, AgentArgs, AgentLine, AgentActivity } from '../agent/LifeAgent';
@@ -7,6 +9,7 @@ import { fileIo as fs, picker } from '@kit.CoreFileKit';
 import native from 'libgameoflife.so';
 import { HostedPrivacy } from '../privacy/HostedPrivacy';
 
+interface AgentDiagnosticConfig { provider: string; key: string; model: string; }
 interface NativeTemplateResult { ok: boolean; error?: string; }
 interface PatternFile { name: string; modified: number; }
 // A named pattern from the built-in Life Lexicon library (game/patterns/library.json).
@@ -86,6 +89,7 @@ class NativeStatus {
   resources: string = '';
   fps: number = 0;
   frames: number = 0;
+  canvasX: number = 0; canvasY: number = 0; canvasWidth: number = 1; canvasHeight: number = 1; rulerInset: number = 0;
   fileRequest: number = 0;
   confirmationRequest: number = 0;
   fileRevision: number = 0;
@@ -156,10 +160,24 @@ struct Index {
   @State private agentElapsed: number = 0;
   @State private agentSettings: boolean = false;
   @State private agentVisible: boolean = false;
+  @State private agentDockTop: boolean = false;
+  @State private agentDragX: number = 0;
+  @State private agentDragY: number = 0;
+  @State private agentCanvasX: number = 0;
+  @State private agentCanvasY: number = 0;
+  @State private agentCanvasWidth: number = 1;
+  @State private agentCanvasHeight: number = 1;
+  @State private agentRulerInset: number = 0;
   @State private agentBusy: boolean = false;
   @State private agentProgress: string = '';
   @State private agentInput: string = '';
   @State private agentKey: string = '';
+  @State private agentProviderIndex: number = 0;
+  @State private agentModels: string[] = [];
+  @State private agentModel: string = '';
+  @State private agentKeyInput: string = '';
+  @State private agentConfigurationError: string = '';
+  private agentConfigurationEpoch: number = 0;
   @State private agentConsent: boolean = false;
   @State private agentLines: AgentLine[] = [];
   private agentSequence: number = 0;
@@ -356,6 +374,11 @@ struct Index {
     this.trackSafeArea();
     this.timer = setInterval(() => {
       const value = JSON.parse(native.status()) as NativeStatus;
+      this.agentCanvasX = value.canvasX; this.agentCanvasY = value.canvasY;
+      this.agentCanvasWidth = value.canvasWidth; this.agentCanvasHeight = value.canvasHeight;
+      if (Math.abs(this.agentRulerInset-value.rulerInset) > 0.0001) {
+        animateTo({duration: 120, curve: Curve.Linear}, () => { this.agentRulerInset = value.rulerInset; });
+      }
       if (value.ready === undefined) return;
       this.stats = value;
       const researchTest = AppStorage.get<string>('researchSelftest') ?? '';
@@ -963,6 +986,7 @@ struct Index {
     if (this.button >= 0) { this.pointer(5, 0, 0, 0); this.pointer(5, 0, 0, 1); }
     this.button = -1; this.multi = false; this.distance = 0;
     this.closeSize();
+    this.agentDragX = 0; this.agentDragY = 0;
     this.areaWidth = Number(area.width); this.areaHeight = Number(area.height);
     this.updateSafeArea();
     this.sendBottomInset();
@@ -977,9 +1001,69 @@ struct Index {
       this.agent.tools = JSON.parse(await this.agentRaw('agent-tools.json')) as Object[];
       this.agent.systemPrompt = await this.agentRaw('agent-system.txt');
       this.research.engine = await this.agentRaw('hashlife/life.js') + '\n' + await this.agentRaw('hashlife/adapter.js');
-      this.agentKey = (await this.agentRaw('AgentCredential.key')).trim();
-      this.agentKeyImported = this.agentKey.length > 0;
+      if (this.context().applicationInfo.debug) {
+        const path = this.context().filesDir + '/AgentProviderTest.json';
+        if (fs.accessSync(path)) {
+          try {
+            const value = JSON.parse(fs.readTextSync(path)) as AgentDiagnosticConfig;
+            const index = value.provider === 'openai' ? 1 : value.provider === 'deepseek' ? 0 : -1;
+            if (index >= 0) {
+              await AgentKeyStore.save(AGENT_PROVIDERS[index], value.key);
+              this.agentPreferences().putSync('provider', index);
+              this.agentPreferences().putSync('model.'+value.provider, value.model);
+              await this.agentPreferences().flush();
+            }
+          } finally { fs.unlinkSync(path); }
+        }
+      }
+      this.agentDockTop = this.agentPreferences().getSync('dockTop',false) as boolean;
+      const selected = this.agentPreferences().getSync('provider',0) as number;
+      await this.selectAgentProvider(selected === 1 ? 1 : 0, false);
     } catch (error) { this.agentProgress = this.agent.text('研究工具初始化失败', 'Research tools failed to initialize'); console.error('Agent asset load: ' + (error as Error).message); }
+  }
+
+  private agentPreferences(): preferences.Preferences {
+    return preferences.getPreferencesSync(this.context(), {name:'agent-settings'});
+  }
+  private async selectAgentProvider(index: number, prompt: boolean = true): Promise<void> {
+    this.agent.resetConversation(); this.agentConsent = false;
+    this.agentPreferences().putSync('provider', index); this.agentPreferences().flush();
+    this.agentProviderIndex = index; this.agentModels = []; this.agentModel = ''; this.agentKey = '';
+    this.agentKeyInput = ''; this.agentConfigurationError = '';
+    const epoch = ++this.agentConfigurationEpoch;
+    const provider = AGENT_PROVIDERS[index];
+    this.agent.provider = provider.id; this.agent.baseURL = provider.baseURL;
+    try {
+      const key = await AgentKeyStore.read(provider);
+      if (epoch !== this.agentConfigurationEpoch) return;
+      this.agentKey = key; this.agentKeyImported = key.length > 0;
+      if (!key.length) { if (prompt) this.agentSettings = true; return; }
+      const models = await agentModels(provider, key);
+      if (epoch !== this.agentConfigurationEpoch) return;
+      this.agentModels = models;
+      const previous = this.agentPreferences().getSync('model.'+provider.id, '') as string;
+      const preferred = provider.id === 'deepseek' ? ['deepseek-flash'] : ['gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-5.4'];
+      this.agentModel = models.includes(previous) ? previous : (preferred.find((model: string) => models.includes(model)) ?? models[models.length-1] ?? '');
+      this.agent.model = this.agentModel;
+      if (!models.length) this.agentConfigurationError = this.agent.text('没有可用的对话模型', 'No chat models are available');
+    } catch (_) {
+      if (epoch === this.agentConfigurationEpoch) this.agentConfigurationError = this.agent.text('无法读取密钥或获取模型，请检查密钥和网络。', 'Could not load the key or models. Check your key and connection.');
+    }
+  }
+  private async saveAgentKey(): Promise<void> {
+    const index = this.agentProviderIndex;
+    try {
+      await AgentKeyStore.save(AGENT_PROVIDERS[index], this.agentKeyInput);
+      this.agentKeyInput = '';
+      await this.selectAgentProvider(index, false);
+    } catch (_) { this.agentConfigurationError = this.agent.text('无法安全保存密钥，请重试。', 'Could not securely save the key. Please retry.'); }
+  }
+  private async deleteAgentKey(): Promise<void> {
+    const index = this.agentProviderIndex;
+    try {
+      await AgentKeyStore.remove(AGENT_PROVIDERS[index]);
+      await this.selectAgentProvider(index, false);
+    } catch (_) { this.agentConfigurationError = this.agent.text('删除密钥失败，请重试。', 'Could not delete the key. Please retry.'); }
   }
 
   private agentVisibilityChanged(): void {
@@ -1108,11 +1192,52 @@ struct Index {
   }
 
   private agentSend(): void {
-    if (!this.agentKey.trim() || !this.agentConsent) return;
+    if (!this.agentKey.trim() || !this.agentConsent || !this.agentModel) return;
     this.agent.key = this.agentKey; this.agent.consent = this.agentConsent;
     if (this.context().applicationInfo.debug && (AppStorage.get<string>('agentSmoke') ?? '').length > 0) this.agentSmokeStarted = true;
     const input = this.agentInput; this.agentInput = '';
     this.agent.send(input);
+  }
+
+  private agentDockY(): number {
+    const inset = 8 + this.agentRulerInset*this.areaHeight;
+    return this.agentDockTop ? this.agentCanvasY*this.areaHeight+inset :
+      (this.agentCanvasY+this.agentCanvasHeight)*this.areaHeight-54-inset;
+  }
+  private agentBarWidth(): number { return Math.max(100, Math.min(540,this.agentCanvasWidth*this.areaWidth-32)); }
+  private agentBarX(): number {
+    const left = this.agentCanvasX*this.areaWidth;
+    const width = this.agentCanvasWidth*this.areaWidth;
+    return Math.max(left,Math.min(left+width-this.agentBarWidth(),left+(width-this.agentBarWidth())/2+this.agentDragX));
+  }
+
+  @Builder
+  private agentKeySheet() {
+    Column({space:16}) {
+      Text(AGENT_PROVIDERS[this.agentProviderIndex].title + ' API Key').fontSize(20).fontColor(LABEL)
+              TextInput({text: this.agentKeyInput, placeholder: 'API Key'}).type(InputType.Password)
+                .onChange((value: string) => { this.agentKeyInput = value; })
+              Row({space: 8}) {
+                Button(this.agent.text('保存密钥', 'Save key')).enabled(this.agentKeyInput.trim().length > 0)
+                  .onClick(() => { this.saveAgentKey(); })
+                Button(this.agent.text('删除密钥', 'Delete key')).enabled(this.agentKey.length > 0)
+                  .onClick(() => { this.deleteAgentKey(); })
+                Button(this.agent.text('获取密钥', 'Get a key')).onClick(() => {
+                  this.context().startAbility({action: 'ohos.want.action.viewData', uri: AGENT_PROVIDERS[this.agentProviderIndex].keyURL}).catch(() => {
+                    this.agentConfigurationError = this.agent.text('无法打开浏览器', 'Could not open the browser');
+                  });
+                })
+              }
+
+      Row({space:8}) {
+        Checkbox().select(this.agentConsent).onChange((value:boolean) => { this.agentConsent=value; if (!value) this.agent.cancel(); })
+        Text(this.agent.text('允许将消息与必要画布数据发送给 ', 'Allow messages and necessary canvas data to be sent to ')+AGENT_PROVIDERS[this.agentProviderIndex].title)
+          .fontSize(13).fontColor(SECONDARY).layoutWeight(1)
+      }
+      Text(this.agent.text('密钥仅保存在此设备的安全存储中。API 使用费用由你的账户承担。', 'Your key stays in secure storage on this device. API usage is billed to your account.')).fontSize(12).fontColor(SECONDARY)
+      if (this.agentConfigurationError.length) { Text(this.agentConfigurationError).fontColor('#FFCC80') }
+      Button(this.agent.text('完成', 'Done')).onClick(() => { this.agentKeyInput='';this.agentSettings=false; })
+    }.padding(24).width('100%')
   }
 
   @Builder
@@ -1121,36 +1246,51 @@ struct Index {
       if (this.agentVisible) {
         Column({ space: 10 }) {
           Row() {
-            Text('Life Agent').fontSize(18).fontWeight(FontWeight.Medium).fontColor(LABEL)
-            Blank()
-            Button(this.agent.text('设置', 'Settings')).onClick(() => { this.agentSettings = !this.agentSettings; })
+            Button('⚙').accessibilityText(this.agent.text('API 密钥设置', 'API key settings'))
+              .onClick(() => { this.agentKeyInput = ''; this.agentSettings = !this.agentSettings; })
+            Select([{value:'DeepSeek'}, {value:'OpenAI'}]).selected(this.agentProviderIndex)
+              .value(AGENT_PROVIDERS[this.agentProviderIndex].title)
+              .onSelect((index: number) => { this.selectAgentProvider(index); })
+            Select(this.agentModels.map((model: string): SelectOption => { return { value: model }; }))
+              .value(this.agentModel || this.agent.text('选择模型', 'Select model')).layoutWeight(1)
+              .enabled(this.agentKey.length > 0 && !this.agentBusy)
+              .onSelect((index: number) => { this.agent.resetConversation(); this.agentModel = this.agentModels[index]; this.agent.model = this.agentModel;
+                this.agentPreferences().putSync('model.'+AGENT_PROVIDERS[this.agentProviderIndex].id,this.agentModel); this.agentPreferences().flush(); })
             Button(this.agent.text('收起', 'Close')).onClick(() => { this.agentVisible = false; })
           }.width('100%')
-          if (this.agentSettings || !this.agentConsent || !this.agentKey.length) {
+          if (!this.agentConsent && this.agentKey.length > 0) {
             Row({ space: 8 }) {
               Checkbox().select(this.agentConsent).onChange((value: boolean) => { this.agentConsent = value; if (!value) this.agent.cancel(); })
-              Text(this.agent.text('允许将消息与必要画布数据发送给 DeepSeek，以使用 Agent。', 'Allow messages and necessary canvas data to be sent to DeepSeek to use the Agent.'))
+              Text(this.agent.text('允许将消息与必要画布数据发送给 ', 'Allow messages and necessary canvas data to be sent to ') + AGENT_PROVIDERS[this.agentProviderIndex].title)
                 .fontSize(12).fontColor(SECONDARY).layoutWeight(1)
             }
           }
+          if (this.agentConfigurationError.length) { Text(this.agentConfigurationError).fontSize(12).fontColor('#FFCC80') }
+          if (!this.agentKey.length) {
+            Text(this.agent.text('请先提供 API Key 以使用助手。', 'Add your API key to use the assistant.')).fontColor(SECONDARY).padding(20)
+            Button(this.agent.text('设置 API Key', 'Set API key')).onClick(() => { this.agentSettings=true; })
+          } else {
           Scroll(this.agentScroller) {
             Column({ space: 14 }) {
               if (!this.agentLines.length) { Text(this.agent.text('试试：放置一艘滑翔机，运行四代。', 'Try placing a glider and advancing four generations.')).fontColor(SECONDARY) }
               ForEach(this.agentLines, (line: AgentLine, index: number) => {
                 Column({ space: 4 }) {
-                  Text(line.role === 'user' ? this.agent.text('你', 'You') : 'Life Agent').fontSize(12).fontColor(SECONDARY)
+                  Text(line.role === 'user' ? this.agent.text('我', 'Me') : 'Life Agent').fontSize(12).fontColor(SECONDARY)
                   Text(line.text).fontSize(16).fontColor(LABEL).copyOption(CopyOptions.InApp)
-                }.width('100%').alignItems(HorizontalAlign.Start)
+                    .padding(line.role === 'user' ? 12 : 0)
+                    .backgroundColor(line.role === 'user' ? '#334A90D9' : Color.Transparent).borderRadius(16)
+                }.width('100%').alignItems(line.role === 'user' ? HorizontalAlign.End : HorizontalAlign.Start)
               }, (line: AgentLine, index: number) => `${index}`)
               if (this.agentLive.length > 0) { Text(this.agentLive).fontSize(16).fontColor(LABEL).width('100%') }
             }.width('100%').alignItems(HorizontalAlign.Start)
           }.height(this.areaHeight > 500 ? 230 : 100).width('100%')
             .onAppear(() => { setTimeout((): void => { this.agentScroller.scrollEdge(Edge.Bottom); }, 0); })
+          }
           Row({ space: 8 }) {
             TextInput({ placeholder: this.agent.text('描述你想探索的结构…', 'Describe your idea…'), text: this.agentInput })
-              .id('agent-message-input').layoutWeight(1).onChange((value: string) => { this.agentInput = value; }).onSubmit(() => this.agentSend())
+              .id('agent-message-input').enabled(this.agentKey.length > 0).layoutWeight(1).onChange((value: string) => { this.agentInput = value; }).onSubmit(() => this.agentSend())
             if (this.agentBusy) { Button(this.agent.text('停止', 'Stop')).onClick(() => this.agent.cancel()) }
-            else { Button(this.agent.text('发送', 'Send')).enabled(this.agentConsent && this.agentKey.trim().length > 0 && this.agentInput.trim().length > 0).onClick(() => this.agentSend()) }
+            else { Button(this.agent.text('发送', 'Send')).enabled(this.agentConsent && this.agentKey.trim().length > 0 && this.agentModel.length > 0 && this.agentInput.trim().length > 0).onClick(() => this.agentSend()) }
           }
         }.padding(16).width('100%').borderRadius(24).backgroundColor('#D91C1C1E').backdropBlur(24)
       } else {
@@ -1158,17 +1298,34 @@ struct Index {
           if (this.agentBusy) { LoadingProgress().width(18).height(18).color('#9BD7FF') }
           Text(this.agentBusy ? this.agentProgress : this.agentOutcome || this.agent.text('让 Agent 帮你探索…', 'Explore with Agent…'))
             .fontSize(14).fontColor(this.agentBusy ? '#C6E8FF' : LABEL).maxLines(2).layoutWeight(1)
-            .onClick(() => { this.agentVisible = true; })
+            .onClick(() => { this.agentVisible = true; if (!this.agentKey.length) this.agentSettings=true; })
           if (this.agentBusy) {
             Button(this.agent.text('停止', 'Stop')).fontSize(14).backgroundColor('#345C78').onClick(() => this.agent.cancel())
           } else {
             Button(this.agentOutcome.length ? this.agent.text('查看', 'View') : this.agent.text('输入', 'Write')).fontSize(14)
-              .onClick(() => { this.agentVisible = true; })
+              .onClick(() => { this.agentVisible = true; if (!this.agentKey.length) this.agentSettings=true; })
           }
         }.padding({ left: 16, right: 8 }).height(54).borderRadius(27)
           .backgroundColor(this.agentBusy ? '#EE193044' : '#D92C2C2E').backdropBlur(24)
+          .gesture(PanGesture({distance: 8})
+            .onActionUpdate((event: GestureEvent) => { this.agentDragX = event.offsetX; this.agentDragY = event.offsetY; })
+            .onActionEnd((event: GestureEvent) => {
+              const top = this.agentDockY()+27+event.offsetY < (this.agentCanvasY+this.agentCanvasHeight/2)*this.areaHeight;
+              animateTo({duration: 250, curve: Curve.EaseOut}, () => {
+                this.agentDockTop = top;
+                this.agentPreferences().putSync('dockTop',top); this.agentPreferences().flush();
+                this.agentDragX = 0; this.agentDragY = 0;
+              });
+            }).onActionCancel(() => { this.agentDragX = 0; this.agentDragY = 0; }))
       }
-    }.width('92%').constraintSize({ maxWidth: 560 }).position({ x: (this.areaWidth-Math.min(this.areaWidth*0.92,560))/2, y: this.agentVisible ? Math.max(20, this.areaHeight-480-this.safeBottom) : Math.max(20, this.areaHeight-130-this.safeBottom) })
+    }.width(this.agentVisible ? Math.min(this.areaWidth*0.92,560) : this.agentBarWidth())
+      .position({ x: this.agentVisible ? (this.areaWidth-Math.min(this.areaWidth*0.92,560))/2 : this.agentBarX(),
+        y: this.agentVisible ? Math.max(20, this.areaHeight-480-this.safeBottom) :
+          Math.max(this.agentCanvasY*this.areaHeight,Math.min((this.agentCanvasY+this.agentCanvasHeight)*this.areaHeight-54,this.agentDockY()+this.agentDragY)) })
+      .bindSheet($$this.agentSettings, this.agentKeySheet(), {
+        detents: [SheetSize.MEDIUM, SheetSize.LARGE], dragBar: true, backgroundColor: SHEET,
+        onDisappear: () => { this.agentKeyInput=''; }
+      })
   }
 
   build() {

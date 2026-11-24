@@ -14,10 +14,8 @@ shutil.copy2(root / 'mobile/agent-preview.js', out / 'agent-preview.js')
 source = (root / 'ios/agent/LifeAgent.swift').read_text()
 prompt = re.search(r'history=\[\["role":"system","content":(".*?")\]\]', source).group(1)
 (out / 'agent-system.txt').write_text(json.loads(prompt))
-key = root / 'tools/deepseek-api.key'
-if not key.is_file():
-    raise SystemExit('Missing local Agent credential file')
-shutil.copy2(key, out / 'AgentCredential.key')
+# Credentials are provided by the user and stored with Asset Store.
+(out / 'AgentCredential.key').unlink(missing_ok=True)
 (out / 'research.html').write_text('''<!doctype html><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https://cdn.jsdelivr.net https://unpkg.com; worker-src blob:; connect-src https://cdn.jsdelivr.net https://unpkg.com">
 <script>''' + (out / 'agent-preview.js').read_text() + '\n' + (out / 'agent-research.js').read_text() + '''

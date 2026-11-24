@@ -15,6 +15,7 @@ typedef void (^DemoProgress)(double frameSeconds,
 - (void)startView:(MTKView *)view
         resources:(NSURL *)resources
          progress:(DemoProgress)progress NS_SWIFT_NAME(start(view:resources:progress:));
+@property(nonatomic, copy, nullable) void (^canvasLayoutChanged)(CGRect bounds, double rulerInset);
 @property(nonatomic, copy, nullable) void (^confirmationRequest)(NSInteger action);
 - (void)completeConfirmation:(BOOL)accepted;
 - (void)cancelAgentConfirmation;

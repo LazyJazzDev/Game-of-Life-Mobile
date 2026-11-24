@@ -1085,6 +1085,24 @@ double GameOfLife::NextFrameDelay() const {
   return tiled_enabled_ ? ruler_timing_.NextDelay(grassland::GetTimeSeconds(), normal) : normal;
 }
 
+glm::vec4 GameOfLife::CanvasBounds() const {
+  const auto size = FramebufferSize();
+  if (size.x <= 0 || size.y <= 0)
+    return {0, 0, 1, 1};
+  return {float(playground_left_) / size.x, float(playground_top_) / size.y,
+          float(playground_right_ - playground_left_) / size.x, float(playground_bottom_ - playground_top_) / size.y};
+}
+
+float GameOfLife::CanvasRulerInset() const {
+  if (!tiled_enabled_ || FramebufferSize().y <= 0)
+    return 0;
+  const float font = std::max(
+      9.0f, control_pixel_size_ > 0
+                ? control_pixel_size_ * 0.16f
+                : std::min(playground_right_ - playground_left_, playground_bottom_ - playground_top_) * 0.014f);
+  return font * 2.5f * ruler_timing_.Opacity(grassland::GetTimeSeconds()) / FramebufferSize().y;
+}
+
 GameOfLife::AgentState GameOfLife::GetAgentState() const {
   return {pause_play_button_->IsPlaying(), speed_toggle_button_->SpeedLevel(),
           boundary_button_->Mode() == BoundaryMode::kPeriodic, grid_view_.zoom, simulation_steps_};

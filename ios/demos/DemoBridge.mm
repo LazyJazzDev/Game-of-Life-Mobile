@@ -434,6 +434,13 @@
                 self.sizeRequest(sizeRequest.x, sizeRequest.y, sizeRect);
             });
           }
+          const auto canvasBounds = self->_session->Game()->CanvasBounds();
+          const auto rulerInset = self->_session->Game()->CanvasRulerInset();
+          dispatch_async(dispatch_get_main_queue(), ^{
+            if (self->_generation == generation && self.canvasLayoutChanged)
+              self.canvasLayoutChanged(CGRectMake(canvasBounds.x, canvasBounds.y, canvasBounds.z, canvasBounds.w),
+                                       rulerInset);
+          });
           auto core =
               grassland::rhi::QueryInterfacePtr<grassland::rhi::backend::metal::IMetalDevice>(self->_session->Device());
           auto image =

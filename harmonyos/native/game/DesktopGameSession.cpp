@@ -132,3 +132,11 @@ std::string DesktopGameSession::RestoreSession(const std::string &path) {
 std::string DesktopGameSession::AgentCommand(const std::string &json) {
   return mobile_agent::Execute(*life_, json, &agent_templates_, false, agent_patterns_);
 }
+
+glm::vec4 DesktopGameSession::CanvasBounds() const {
+  return life_->CanvasBounds();
+}
+
+float DesktopGameSession::CanvasRulerInset() const {
+  return life_->CanvasRulerInset();
+}

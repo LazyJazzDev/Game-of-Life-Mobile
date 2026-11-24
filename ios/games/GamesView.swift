@@ -985,6 +985,11 @@ private struct DesktopGameView: UIViewRepresentable {
     let view = canvas.metal
     context.coordinator.view = view
     agent.renderer = view.renderer
+    view.renderer.canvasLayoutChanged = { [weak agent] bounds, inset in
+      guard let agent else { return }
+      if agent.canvasBounds != bounds { agent.canvasBounds = bounds }
+      if abs(agent.rulerInset-inset) > 0.0001 { agent.rulerInset = inset }
+    }
     context.coordinator.error = { status(0, $0) }
     view.renderer.confirmationRequest = { [weak coordinator = context.coordinator] action in
       coordinator?.confirmDestructiveAction(action)
@@ -1048,6 +1053,8 @@ struct GamesView: View {
   @State private var error: String?
   @StateObject private var agent = LifeAgent()
   @State private var agentVisible = false
+  @AppStorage("agent.dockTop") private var agentDockTop = false
+  @GestureState private var agentDrag = CGSize.zero
   var body: some View {
     DesktopGameView(agent: agent, active: phase == .active) { _, message in error = message }
       .ignoresSafeArea()
@@ -1055,8 +1062,12 @@ struct GamesView: View {
       .background(.black)
       .overlay(alignment: .bottom) {
         GeometryReader { geometry in
+          let bounds = agent.canvasBounds
+          let canvas = CGRect(x:bounds.minX*geometry.size.width,y:bounds.minY*geometry.size.height,
+                              width:bounds.width*geometry.size.width,height:bounds.height*geometry.size.height)
+          let inset = 8 + agent.rulerInset*geometry.size.height
+          let dockY = agentDockTop ? canvas.minY+27+inset : canvas.maxY-27-inset
           VStack {
-            Spacer()
             if agentVisible {
               HStack { Spacer(); Button { agentVisible=false } label: { Image(systemName:"chevron.down").padding(10).background(.ultraThinMaterial,in:Circle()) } }
               AgentPanel(agent:agent).frame(height:min(540,geometry.size.height*0.72))
@@ -1075,10 +1086,21 @@ struct GamesView: View {
               }.padding(.horizontal,16).frame(minHeight:54)
                 .background(agent.busy ? Color(red:0.10,green:0.19,blue:0.27) : Color.black.opacity(0.7),in:Capsule())
                 .foregroundStyle(agent.busy ? Color(red:0.78,green:0.91,blue:1) : .white)
-                .frame(maxWidth:540).padding(.horizontal,24)
+                .frame(width:max(100,min(540,canvas.width-32)))
+                .simultaneousGesture(DragGesture(minimumDistance:8)
+                  .updating($agentDrag) { value,state,_ in state=value.translation }
+                  .onEnded { value in
+                    withAnimation(.spring(response:0.3,dampingFraction:0.85)) {
+                      agentDockTop = dockY+value.translation.height < canvas.midY
+                    }
+                  })
             }
-          }.padding(.bottom,agentVisible ? 8 : 76).padding(.horizontal,agentVisible ? 8 : 0)
-        }
+          }
+          .frame(width:agentVisible ? geometry.size.width-16 : nil)
+          .position(x:agentVisible ? geometry.size.width/2 : min(max(canvas.midX+agentDrag.width,canvas.minX+min(540,canvas.width-32)/2),canvas.maxX-min(540,canvas.width-32)/2),
+                    y:agentVisible ? geometry.size.height-min(540,geometry.size.height*0.72)/2-30 : min(max(dockY+agentDrag.height,canvas.minY+27),canvas.maxY-27))
+          .animation(.linear(duration:0.12),value:agent.rulerInset)
+        }.ignoresSafeArea()
       }
       .onAppear {
         #if targetEnvironment(simulator) || GOL_AGENT_DIAGNOSTICS

@@ -23,6 +23,8 @@ class DesktopGameSession {
     agent_templates_.SetDirectory(path.parent_path() / "AgentTemplatesBasic");
   }
 
+  glm::vec4 CanvasBounds() const;
+  float CanvasRulerInset() const;
   void Render();
   bool WaitGPU();
   grassland::rhi::IQueue *Queue() const;

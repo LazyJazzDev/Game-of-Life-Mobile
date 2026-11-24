@@ -1,5 +1,16 @@
 # Game of Life for HarmonyOS
 
+
+Agent configuration now belongs to the user: choose DeepSeek or OpenAI and a model
+in the Agent panel, then enter a personal API key using the gear button. Model
+choices come from the provider's authenticated model list. DeepSeek uses streaming
+Chat Completions; OpenAI uses streaming Responses with tool-result continuation.
+Keys are stored in device Keychain (iOS) / Asset Store (HarmonyOS), can be replaced
+or deleted, and are no longer copied from `tools/` into application packages.
+Any bundled-credential instructions in historical build reports below are obsolete.
+The collapsed Agent capsule can be dragged to the canvas's top or bottom center;
+its dock follows rotation and moves inward while the ruler is visible.
+
 The 生命游戏 / Game of Life app (`net.lazyjazz.gameoflife`): an ArkUI page over the
 shared App-owned Game of Life (`../game`), rendered with
 LongMarch RHI's Vulkan backend into an XComponent surface.

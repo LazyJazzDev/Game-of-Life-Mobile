@@ -24,8 +24,17 @@ interface Choice { delta?: Delta; finish_reason?: string; }
 interface Completion { choices: Choice[]; }
 interface RequestBody {
   model: string; messages: Message[]; tools: Object[];
-  thinking: Thinking; reasoning_effort: string; max_tokens: number; stream: boolean;
+  thinking?: Thinking; reasoning_effort?: string; max_tokens?: number; max_completion_tokens?: number; stream: boolean;
 }
+interface ResponseInput { type?: string; role?: string; content?: string; call_id?: string; output?: string; name?: string; arguments?: string; }
+interface ResponseTool { type: string; name: string; description?: string; parameters: Object; strict: boolean; }
+interface ChatTool { function: ToolDefinition; }
+interface ToolDefinition { name: string; description?: string; parameters: Object; }
+interface ResponseReasoning { effort: string; }
+interface ResponseRequest { model: string; input: ResponseInput[]; tools: ResponseTool[]; stream: boolean; store: boolean; max_output_tokens: number; reasoning?: ResponseReasoning; }
+interface ResponseItem { type: string; call_id?: string; name?: string; arguments?: string; }
+interface ResponseValue { status: string; output: ResponseItem[]; }
+interface ResponseEvent { type: string; delta?: string; response?: ResponseValue; }
 interface Thinking { type: string; }
 export interface AgentTrace { name: string; arguments: string; result: string; }
 export interface AgentLine { role: string; text: string; }
@@ -36,7 +45,9 @@ export class LifeAgent {
   private layoutNeedsSave: boolean = false;
   private savedLayoutFingerprints: Set<string> = new Set<string>();
   key: string = '';
-  readonly model: string = 'deepseek-flash';
+  model: string = '';
+  provider: string = 'deepseek';
+  baseURL: string = 'https://api.deepseek.com';
   systemPrompt: string = '';
   liveResponse: string = '';
   activities: AgentActivity[] = [];
@@ -77,6 +88,7 @@ export class LifeAgent {
       index = next;
     }
   }
+  resetConversation(): void { this.cancel(); this.history = []; }
   cancel(): void {
     const wasBusy = this.busy;
     this.epoch++; this.endStream?.(); this.endStream = undefined; this.cancelResearch();
@@ -130,6 +142,22 @@ export class LifeAgent {
     if (item) { item.finished = true; item.failed = error.length > 0; if (error) item.detail = error.slice(0, 240); }
     this.changed();
   }
+  private responsesBody(effort: string): ResponseRequest {
+    const input: ResponseInput[] = [];
+    for (const message of this.history) {
+      if (message.role === 'tool') input.push({type:'function_call_output',call_id:message.tool_call_id,output:message.content});
+      else {
+        if (message.content) input.push({role:message.role,content:message.content});
+        for (const call of message.tool_calls ?? []) input.push({type:'function_call',call_id:call.id,name:call.function.name,arguments:call.function.arguments});
+      }
+    }
+    const functions = (this.tools as ChatTool[]).map((tool: ChatTool): ResponseTool => {
+      return {type:'function',name:tool.function.name,description:tool.function.description,parameters:tool.function.parameters,strict:false};
+    });
+    const body: ResponseRequest = {model:this.model,input:input,tools:functions,stream:true,store:false,max_output_tokens:this.model.startsWith('gpt-4') ? 8192 : 32768};
+    if (this.model.startsWith('gpt-5') || this.model.startsWith('gpt-6') || this.model.startsWith('o3') || this.model.startsWith('o4')) body.reasoning = {effort:effort};
+    return body;
+  }
   private async completion(effort: string, epoch: number): Promise<Message> {
     if (JSON.stringify(this.history).length > 384*1024) {
       for (let i = 1; i < this.history.length-8; i++) {
@@ -140,8 +168,13 @@ export class LifeAgent {
     }
     if (JSON.stringify(this.history).length > 2*1024*1024) throw new Error('context_limit');
     const request = http.createHttp(); this.request = request;
-    const body: RequestBody = { model: this.model, messages: this.history, tools: this.tools,
-      thinking: { type: 'enabled' }, reasoning_effort: effort, max_tokens: 32768, stream: true };
+    const body: RequestBody = { model: this.model, messages: this.history, tools: this.tools, stream: true };
+    if (this.provider === 'deepseek') {
+      body.thinking = { type: 'enabled' }; body.reasoning_effort = effort; body.max_tokens = 32768;
+    } else {
+      body.max_completion_tokens = this.model.startsWith('gpt-4') ? 8192 : 32768;
+      if (this.model.startsWith('gpt-5') || this.model.startsWith('o3') || this.model.startsWith('o4')) body.reasoning_effort = effort;
+    }
     const decoder = new util.TextDecoder('utf-8');
     let buffer = '', content = '', reasoning = '', failure = '';
     let done = false;
@@ -173,6 +206,27 @@ export class LifeAgent {
         const raw = line.slice(5).trim();
         if (raw === '[DONE]') { done = true; continue; }
         try {
+          if (this.provider === 'openai') {
+            const event = JSON.parse(raw) as ResponseEvent;
+            accepted = true;
+            if (event.type === 'response.output_text.delta') {
+              content += event.delta ?? ''; this.liveResponse = content; this.updateBrief(content);
+              this.changed();
+            }
+            if (event.type === 'response.incomplete') failure = 'response_truncated';
+            if (event.type === 'response.failed' || event.type === 'error') failure = 'invalid_stream';
+            if (event.type === 'response.completed') {
+              if (event.response?.status !== 'completed') { failure = 'invalid_stream'; continue; }
+              for (const item of event.response.output) {
+                if (item.type !== 'function_call') continue;
+                if (!item.call_id || !item.name || !item.arguments) { failure = 'invalid_tool_call'; break; }
+                calls.push({id:item.call_id,type:'function',function:{name:item.name,arguments:item.arguments}});
+              }
+              done = true;
+            }
+            if (content.length > 256*1024) failure = 'response_truncated';
+            continue;
+          }
           const choice = (JSON.parse(raw) as Completion).choices?.[0];
           const delta = choice?.delta;
           if (choice && !accepted) {
@@ -200,9 +254,9 @@ export class LifeAgent {
       }
     });
     try {
-      const status = await request.requestInStream('https://api.deepseek.com/chat/completions', {
+      const status = await request.requestInStream(this.baseURL + (this.provider === 'openai' ? '/responses' : '/chat/completions'), {
         method: http.RequestMethod.POST, header: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${this.key.trim()}` },
-        extraData: JSON.stringify(body), connectTimeout: 30000, readTimeout: 0
+        extraData: this.provider === 'openai' ? JSON.stringify(this.responsesBody(effort)) : JSON.stringify(body), connectTimeout: 30000, readTimeout: 0
       });
       connected = true;
       if (status !== 200) throw new Error(`HTTP ${status}`);
@@ -210,7 +264,8 @@ export class LifeAgent {
       if (failure) throw new Error(failure);
       if (!done) throw new Error('incomplete_stream');
       if (calls.some((call: ToolCall) => !call.id || !call.function.name || !call.function.arguments)) throw new Error('invalid_tool_call');
-      const message: Message = { role: 'assistant', content: content, reasoning_content: reasoning };
+      const message: Message = { role: 'assistant', content: content };
+      if (this.provider === 'deepseek') message.reasoning_content = reasoning;
       if (calls.length) message.tool_calls = calls;
       return message;
     } catch (error) {
@@ -227,7 +282,7 @@ export class LifeAgent {
     } finally { this.endStream = undefined; request.destroy(); if (this.request === request) this.request = undefined; }
   }
   async send(input: string): Promise<void> {
-    if (this.busy || !this.key.trim() || !this.consent || !input.trim() || !this.systemPrompt) return;
+    if (this.busy || !this.model || !this.key.trim() || !this.consent || !input.trim() || !this.systemPrompt) return;
     this.recoverHistory();
     this.savedLayoutFingerprints.clear();
     this.hasModelFeedback = false;

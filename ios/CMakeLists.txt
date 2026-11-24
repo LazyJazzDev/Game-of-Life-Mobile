@@ -109,19 +109,14 @@ if(GOL_APP AND CMAKE_SYSTEM_NAME STREQUAL "iOS")
   set(bundle_resources "${CMAKE_CURRENT_BINARY_DIR}/${target}-bundle/GameResources")
   file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/${target}-bundle")
   file(CREATE_LINK "${GAME_OF_LIFE_RESOURCES}" "${bundle_resources}" SYMBOLIC)
-  # The configured credential is bundled, but never copied into tracked sources.
-  set(LIFE_AGENT_KEY_FILE "${CMAKE_CURRENT_SOURCE_DIR}/../tools/deepseek-api.key" CACHE FILEPATH "Local bundled Agent credential")
-  if(EXISTS "${LIFE_AGENT_KEY_FILE}")
-    configure_file("${LIFE_AGENT_KEY_FILE}" "${CMAKE_CURRENT_BINARY_DIR}/AgentCredential.key" COPYONLY)
-  else()
-    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/AgentCredential.key" "")
-  endif()
-  add_executable(${target} MACOSX_BUNDLE gol/GameOfLifeApp.swift games/GamesView.swift agent/LifeAgent.swift agent/AgentResearch.swift "${CMAKE_CURRENT_SOURCE_DIR}/../mobile/agent-research.js" "${CMAKE_CURRENT_SOURCE_DIR}/../mobile/agent-preview.js" "${CMAKE_CURRENT_SOURCE_DIR}/agent/hashlife" "${CMAKE_CURRENT_SOURCE_DIR}/agent/agent-tools.json"
-    demos/DemoBridge.mm demos/DemoBridge.h GameBridge.h RenderQueue.h "${bundle_resources}" "${CMAKE_CURRENT_SOURCE_DIR}/agent/knowledge-sources.json" "${CMAKE_CURRENT_BINARY_DIR}/AgentCredential.key" ${assets} ${strings})
+  # User credentials are stored in the device Keychain, never in app resources.
+  file(REMOVE "${CMAKE_CURRENT_BINARY_DIR}/AgentCredential.key")
+  add_executable(${target} MACOSX_BUNDLE gol/GameOfLifeApp.swift games/GamesView.swift agent/LifeAgent.swift agent/AgentProvider.swift agent/AgentResearch.swift "${CMAKE_CURRENT_SOURCE_DIR}/../mobile/agent-research.js" "${CMAKE_CURRENT_SOURCE_DIR}/../mobile/agent-preview.js" "${CMAKE_CURRENT_SOURCE_DIR}/agent/hashlife" "${CMAKE_CURRENT_SOURCE_DIR}/agent/agent-tools.json"
+    demos/DemoBridge.mm demos/DemoBridge.h GameBridge.h RenderQueue.h "${bundle_resources}" "${CMAKE_CURRENT_SOURCE_DIR}/agent/knowledge-sources.json" ${assets} ${strings})
   set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/../mobile/agent-research.js" "${CMAKE_CURRENT_SOURCE_DIR}/../mobile/agent-preview.js" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
   set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/agent/hashlife" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
   set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/agent/agent-tools.json" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
-  set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/agent/knowledge-sources.json" "${CMAKE_CURRENT_BINARY_DIR}/AgentCredential.key" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+  set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/agent/knowledge-sources.json" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
   set_source_files_properties("${bundle_resources}" ${assets} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
   # An Icon Composer icon: layered Liquid Glass on iOS 26, flat renderings before.
   set_source_files_properties(${assets} PROPERTIES XCODE_EXPLICIT_FILE_TYPE folder.iconcomposer.icon)
@@ -149,6 +144,8 @@ if(GOL_APP AND CMAKE_SYSTEM_NAME STREQUAL "iOS")
     target_compile_options(${target} PRIVATE "$<$<COMPILE_LANGUAGE:Swift>:-D;GOL_AGENT_DIAGNOSTICS>")
     target_compile_definitions(${target} PRIVATE "$<$<COMPILE_LANGUAGE:OBJCXX>:GOL_AGENT_DIAGNOSTICS>")
   endif()
+  add_custom_command(TARGET ${target} PRE_BUILD
+    COMMAND "${CMAKE_COMMAND}" -E rm -f "$<TARGET_BUNDLE_DIR:${target}>/AgentCredential.key")
   target_link_libraries(${target} PRIVATE gol_host "-framework Security" "-framework SwiftUI" "-framework CoreGraphics" "-framework MetalKit")
   target_compile_options(${target} PRIVATE "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>")
   set(gol_info_plist "${CMAKE_CURRENT_SOURCE_DIR}/gol/Info.plist")

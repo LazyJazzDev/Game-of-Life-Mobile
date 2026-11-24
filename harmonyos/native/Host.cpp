@@ -401,6 +401,14 @@ void Host::Publish() {
   text("resources", resources_.string());
   number("fps", fps_);
   number("frames", frames_);
+  if (game_) {
+    const auto bounds = game_->CanvasBounds();
+    number("canvasX", bounds.x);
+    number("canvasY", bounds.y);
+    number("canvasWidth", bounds.z);
+    number("canvasHeight", bounds.w);
+    number("rulerInset", game_->CanvasRulerInset());
+  }
   number("confirmationRequest", game_ ? game_->ConfirmationRequest() : 0);
   number("fileRequest", game_ ? game_->FileRequest() : 0);
   number("fileRevision", file_revision_);
