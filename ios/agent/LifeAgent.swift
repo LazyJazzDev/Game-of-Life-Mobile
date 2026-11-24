@@ -725,7 +725,8 @@ struct AgentPanel: View {
               }
               Color.clear.frame(height:1).id("agent-current")
             }.padding()
-          }.onAppear { DispatchQueue.main.async { reader.scrollTo("agent-current",anchor:.bottom) } }
+          }.scrollDismissesKeyboard(.interactively)
+            .onAppear { DispatchQueue.main.async { reader.scrollTo("agent-current",anchor:.bottom) } }
             .onChange(of:agent.messages.count) { _,_ in DispatchQueue.main.async { reader.scrollTo("agent-current",anchor:.bottom) } }
             .onChange(of:agent.liveResponse) { _,_ in DispatchQueue.main.async { reader.scrollTo("agent-current",anchor:.bottom) } }
         }
@@ -735,6 +736,10 @@ struct AgentPanel: View {
         HStack(alignment:.bottom) {
           TextField(agent.text("描述你想探索的结构…","Describe what you want to explore…"),text:$input,axis:.vertical)
             .lineLimit(1...4).focused($focused).submitLabel(.send).onSubmit { send() }
+          if focused {
+            Button { focused=false } label: { Image(systemName:"keyboard.chevron.compact.down") }
+              .accessibilityLabel(agent.text("收起键盘", "Dismiss keyboard"))
+          }
           if agent.busy {
             Button { agent.cancel() } label:{Image(systemName:"stop.circle.fill").font(.title2)}
               .accessibilityLabel(agent.text("停止","Stop"))
@@ -747,6 +752,7 @@ struct AgentPanel: View {
       }.background(.regularMaterial,in:RoundedRectangle(cornerRadius:24))
     }.padding(12)
       .onAppear { if !agent.available || !agent.consent { settings=true } else { focused=true } }
+      .onDisappear { focused=false }
       .sheet(isPresented:$settings) {
         NavigationStack {
           Form {

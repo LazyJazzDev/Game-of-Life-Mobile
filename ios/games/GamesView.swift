@@ -1175,11 +1175,14 @@ struct GamesView: View {
   @State private var agentVisible = false
   @AppStorage("agent.dockTop") private var agentDockTop = false
   var body: some View {
+    ZStack {
     DesktopGameView(agent: agent, active: phase == .active) { _, message in error = message }
       .ignoresSafeArea()
       .defersSystemGestures(on: .bottom)
       .background(.black)
-      .overlay(alignment: .bottom) {
+        // Keep the canvas full-screen, but let the sibling chat respect the
+        // keyboard safe area. An overlay on the full-screen canvas inherits
+        // its unconstrained geometry and can leave the composer under the keyboard.
         GeometryReader { geometry in
           let bounds = agent.canvasBounds
           let canvas = CGRect(x:bounds.minX*geometry.size.width,y:bounds.minY*geometry.size.height,
@@ -1210,7 +1213,7 @@ struct GamesView: View {
                 .foregroundStyle(agent.busy ? Color(red:0.78,green:0.91,blue:1) : .white)
             }.frame(width:geometry.size.width,height:geometry.size.height)
           }
-        }.ignoresSafeArea()
+        }.ignoresSafeArea(.container)
       }
       .onAppear {
         #if targetEnvironment(simulator) || GOL_AGENT_DIAGNOSTICS
