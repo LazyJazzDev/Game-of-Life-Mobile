@@ -1047,6 +1047,111 @@ private struct DesktopGameView: UIViewRepresentable {
     view.metal.renderer.stop()
   }
 }
+// UIKit owns presentation position and velocity; SwiftUI only owns the chosen edge.
+// Hit testing passes through the canvas except for the actual capsule.
+private final class CapsuleOverlayView: UIView {
+  weak var capsule: UIView?
+  override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+    guard let capsule else { return nil }
+    let frame = capsule.layer.presentation()?.frame ?? capsule.frame
+    guard frame.contains(point) else { return nil }
+    return capsule.hitTest(CGPoint(x:point.x-frame.minX,y:point.y-frame.minY), with:event)
+  }
+}
+
+private struct AgentDockingView<Content: View>: UIViewControllerRepresentable {
+  let canvas: CGRect
+  let inset: CGFloat
+  @Binding var top: Bool
+  @ViewBuilder var content: () -> Content
+  func makeUIViewController(context: Context) -> AgentDockingController<Content> {
+    AgentDockingController(content: content())
+  }
+  func updateUIViewController(_ controller: AgentDockingController<Content>, context: Context) {
+    controller.update(content:content(), canvas:canvas, inset:inset, top:top) { top = $0 }
+  }
+}
+
+private final class AgentDockingController<Content: View>: UIViewController {
+  private let host: UIHostingController<Content>
+  private var canvas = CGRect.zero
+  private var inset: CGFloat = 8
+  private var top = false
+  private var onDock: (Bool) -> Void = { _ in }
+  private var origin = CGPoint.zero
+  private var dragging = false
+  private var animator: UIViewPropertyAnimator?
+  private lazy var pan = UIPanGestureRecognizer(target:self, action:#selector(drag(_:)))
+  init(content: Content) { host = UIHostingController(rootView:content); super.init(nibName:nil,bundle:nil) }
+  required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+  override func loadView() {
+    let overlay = CapsuleOverlayView(); overlay.backgroundColor = .clear
+    view = overlay
+    addChild(host); host.view.backgroundColor = .clear
+    host.safeAreaRegions = []
+    overlay.addSubview(host.view); host.didMove(toParent:self); overlay.capsule = host.view
+    pan.maximumNumberOfTouches = 1
+    host.view.addGestureRecognizer(pan)
+  }
+  private var target: CGPoint {
+    CGPoint(x:canvas.midX,y:top ? canvas.minY+27+inset : canvas.maxY-27-inset)
+  }
+  private func stopAtPresentation() {
+    let position = host.view.layer.presentation()?.position ?? host.view.center
+    animator?.stopAnimation(true); animator = nil
+    host.view.center = position
+  }
+  func update(content:Content, canvas:CGRect, inset:CGFloat, top:Bool, onDock:@escaping (Bool)->Void) {
+    loadViewIfNeeded()
+    host.rootView = content; self.onDock = onDock
+    let resized = self.canvas != canvas
+    let changed = resized || self.inset != inset || self.top != top
+    self.canvas = canvas; self.inset = inset; self.top = top
+    host.view.bounds.size = CGSize(width:max(100,min(540,canvas.width-32)),height:54)
+    if resized {
+      stopAtPresentation(); dragging = false
+      pan.isEnabled = false; pan.isEnabled = true
+      host.view.center = target
+    } else if changed && !dragging {
+      if animator != nil { settle(velocity:.zero) }
+      else { host.view.center = target } // Native ruler inset is already animated.
+    }
+  }
+  private func settle(velocity:CGPoint) {
+    stopAtPresentation()
+    let destination = target, delta = CGPoint(x:destination.x-host.view.center.x,y:destination.y-host.view.center.y)
+    func normalized(_ speed:CGFloat,_ distance:CGFloat)->CGFloat {
+      abs(distance) > 1 ? max(-20,min(20,speed/distance)) : 0
+    }
+    let timing = UISpringTimingParameters(dampingRatio:0.86,
+      initialVelocity:CGVector(dx:normalized(velocity.x,delta.x),dy:normalized(velocity.y,delta.y)))
+    let motion = UIViewPropertyAnimator(duration:0.45,timingParameters:timing)
+    motion.addAnimations { self.host.view.center = destination }
+    motion.addCompletion { [weak self, weak motion] _ in
+      if self?.animator === motion { self?.animator = nil }
+    }
+    animator = motion; motion.startAnimation()
+  }
+  @objc private func drag(_ gesture:UIPanGestureRecognizer) {
+    switch gesture.state {
+    case .began:
+      stopAtPresentation(); dragging = true; origin = host.view.center
+    case .changed:
+      let offset = gesture.translation(in:view)
+      let halfWidth = host.view.bounds.width/2
+      host.view.center = CGPoint(
+        x:max(canvas.minX+halfWidth,min(canvas.maxX-halfWidth,origin.x+offset.x)),
+        y:max(canvas.minY+27,min(canvas.maxY-27,origin.y+offset.y)))
+    case .ended, .cancelled:
+      dragging = false
+      let speed = gesture.state == .ended ? gesture.velocity(in:view) : .zero
+      if gesture.state == .ended { top = host.view.center.y+speed.y*0.18 < canvas.midY }
+      settle(velocity:speed); onDock(top)
+    default: break
+    }
+  }
+}
+
 // The Game of Life page: the hosted desktop game filling the display.
 struct GamesView: View {
   @Environment(\.scenePhase) private var phase
@@ -1054,7 +1159,6 @@ struct GamesView: View {
   @StateObject private var agent = LifeAgent()
   @State private var agentVisible = false
   @AppStorage("agent.dockTop") private var agentDockTop = false
-  @GestureState private var agentDrag = CGSize.zero
   var body: some View {
     DesktopGameView(agent: agent, active: phase == .active) { _, message in error = message }
       .ignoresSafeArea()
@@ -1066,12 +1170,15 @@ struct GamesView: View {
           let canvas = CGRect(x:bounds.minX*geometry.size.width,y:bounds.minY*geometry.size.height,
                               width:bounds.width*geometry.size.width,height:bounds.height*geometry.size.height)
           let inset = 8 + agent.rulerInset*geometry.size.height
-          let dockY = agentDockTop ? canvas.minY+27+inset : canvas.maxY-27-inset
-          VStack {
-            if agentVisible {
+          if agentVisible {
+            VStack {
               HStack { Spacer(); Button { agentVisible=false } label: { Image(systemName:"chevron.down").padding(10).background(.ultraThinMaterial,in:Circle()) } }
               AgentPanel(agent:agent).frame(height:min(540,geometry.size.height*0.72))
-            } else {
+            }
+            .frame(width:geometry.size.width-16)
+            .position(x:geometry.size.width/2,y:geometry.size.height-min(540,geometry.size.height*0.72)/2-30)
+          } else {
+            AgentDockingView(canvas:canvas,inset:inset,top:$agentDockTop) {
               HStack(spacing:8) {
                 if agent.busy { ProgressView().tint(Color(red:0.61,green:0.84,blue:1)) }
                 Button { agentVisible=true } label: {
@@ -1086,20 +1193,8 @@ struct GamesView: View {
               }.padding(.horizontal,16).frame(minHeight:54)
                 .background(agent.busy ? Color(red:0.10,green:0.19,blue:0.27) : Color.black.opacity(0.7),in:Capsule())
                 .foregroundStyle(agent.busy ? Color(red:0.78,green:0.91,blue:1) : .white)
-                .frame(width:max(100,min(540,canvas.width-32)))
-                .simultaneousGesture(DragGesture(minimumDistance:8)
-                  .updating($agentDrag) { value,state,_ in state=value.translation }
-                  .onEnded { value in
-                    withAnimation(.spring(response:0.3,dampingFraction:0.85)) {
-                      agentDockTop = dockY+value.translation.height < canvas.midY
-                    }
-                  })
-            }
+            }.frame(width:geometry.size.width,height:geometry.size.height)
           }
-          .frame(width:agentVisible ? geometry.size.width-16 : nil)
-          .position(x:agentVisible ? geometry.size.width/2 : min(max(canvas.midX+agentDrag.width,canvas.minX+min(540,canvas.width-32)/2),canvas.maxX-min(540,canvas.width-32)/2),
-                    y:agentVisible ? geometry.size.height-min(540,geometry.size.height*0.72)/2-30 : min(max(dockY+agentDrag.height,canvas.minY+27),canvas.maxY-27))
-          .animation(.linear(duration:0.12),value:agent.rulerInset)
         }.ignoresSafeArea()
       }
       .onAppear {

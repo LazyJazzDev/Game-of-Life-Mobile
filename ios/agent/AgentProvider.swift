@@ -17,6 +17,11 @@ enum AgentProvider: String, CaseIterable, Identifiable {
     case .deepseek: return "https://api.deepseek.com"
     }
   }
+  // Reviewed Responses/function-calling options; intersect with this account’s live catalog.
+  static let agentModels = ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-5.4-mini"]
+  func filterModels(_ ids: [String]) -> [String] {
+    self == .openai ? Self.agentModels.filter { ids.contains($0) } : Array(Set(ids)).sorted()
+  }
   var keyURL: URL {
     let address: String
     switch self {

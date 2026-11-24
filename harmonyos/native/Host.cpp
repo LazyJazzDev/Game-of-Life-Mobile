@@ -420,6 +420,15 @@ void Host::Publish() {
   w.EndObject();
   std::lock_guard<std::mutex> lock(status_mutex_);
   status_ = buffer.GetString();
+  if (game_) {
+    const auto bounds = game_->CanvasBounds();
+    canvas_layout_ = {bounds.x, bounds.y, bounds.z, bounds.w, game_->CanvasRulerInset()};
+  }
+}
+
+std::array<float, 5> Host::CanvasLayout() {
+  std::lock_guard<std::mutex> lock(status_mutex_);
+  return canvas_layout_;
 }
 
 std::string Host::Status() {

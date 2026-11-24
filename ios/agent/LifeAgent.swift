@@ -162,10 +162,7 @@ struct AgentActivity: Identifiable {
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw AgentFailure.http((response as? HTTPURLResponse)?.statusCode ?? 0) }
         let object=try JSONSerialization.jsonObject(with:data) as? [String:Any]
         let entries=object?["data"] as? [[String:Any]] ?? []
-        let ids=entries.compactMap { $0["id"] as? String }.filter { id in
-          selected == .deepseek || ((id.hasPrefix("gpt-") || id.hasPrefix("o3") || id.hasPrefix("o4")) &&
-            !["audio","realtime","transcribe","image","tts","codex","search","deep-research","-pro"].contains(where:id.contains))
-        }.sorted()
+        let ids = selected.filterModels(entries.compactMap { $0["id"] as? String })
         try Task.checkCancellation()
         guard provider == selected else { return }
         models=ids

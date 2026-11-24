@@ -1,6 +1,7 @@
 #pragma once
 #include <rawfile/raw_file_manager.h>
 
+#include <array>
 #include <chrono>
 #include <condition_variable>
 #include <deque>
@@ -24,6 +25,7 @@ class Host {
   void Attach(OHNativeWindow *window, uint32_t width, uint32_t height);
   void Detach();
   std::string Status();
+  std::array<float, 5> CanvasLayout();
   ~Host();
 
  private:
@@ -44,6 +46,7 @@ class Host {
   std::thread thread_;
   bool quit_ = false;
   std::string status_ = "{}";
+  std::array<float, 5> canvas_layout_{0, 0, 1, 1, 0};
   std::string agent_reply_;
   int agent_confirmation_id_{};
   int agent_id_ = 0;

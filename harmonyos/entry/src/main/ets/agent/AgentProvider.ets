@@ -63,9 +63,7 @@ export async function agentModels(provider: AgentProvider, key: string): Promise
     });
     if (response.responseCode !== 200) throw new Error(`HTTP ${response.responseCode}`);
     const list = JSON.parse(response.result as string) as ModelList;
-    return list.data.map((entry: ModelEntry) => entry.id).filter((id: string) => {
-      return provider.id === 'deepseek' || ((id.startsWith('gpt-') || id.startsWith('o3') || id.startsWith('o4')) &&
-        !['audio','realtime','transcribe','image','tts','codex','search','deep-research','-pro'].some((part: string) => id.includes(part)));
-    }).sort();
+    const ids = list.data.map((entry: ModelEntry) => entry.id);
+    return provider.id === 'openai' ? ['gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-5.4-mini'].filter((id: string) => ids.includes(id)) : ids.sort();
   } finally { request.destroy(); }
 }

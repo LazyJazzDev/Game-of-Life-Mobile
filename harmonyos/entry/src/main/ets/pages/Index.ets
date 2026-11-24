@@ -202,6 +202,7 @@ struct Index {
   @State private anchorX: number = 0;
   @State private anchorY: number = 0;
   private timer: number = -1;
+  private canvasLayoutTimer: number = -1;
   private fileBusy: boolean = false;
   // In-app pattern library shown by the GoL open/save buttons.
   @State private libraryVisible: boolean = false;
@@ -344,6 +345,8 @@ struct Index {
   }
 
   private stopGame(): void {
+    if (this.canvasLayoutTimer >= 0) clearInterval(this.canvasLayoutTimer);
+    this.canvasLayoutTimer = -1;
     if (this.timer >= 0) clearInterval(this.timer);
     this.timer = -1;
     this.libraryHandled = true;
@@ -372,13 +375,17 @@ struct Index {
     const startup = AppStorage.get<string>('gameStartupError') ?? '';
     if (startup.length > 0) this.alert(this.text('game_error'), startup);
     this.trackSafeArea();
+    // Read only five cached layout scalars at display cadence. Keep business JSON at 4 Hz.
+    this.canvasLayoutTimer = setInterval(() => {
+      if (!this.agentForeground) return;
+      const layout = native.canvasLayout();
+      this.agentCanvasX = layout[0]; this.agentCanvasY = layout[1];
+      this.agentCanvasWidth = layout[2]; this.agentCanvasHeight = layout[3];
+      // Native opacity is already animated; do not restart a second animation.
+      this.agentRulerInset = layout[4];
+    }, 16);
     this.timer = setInterval(() => {
       const value = JSON.parse(native.status()) as NativeStatus;
-      this.agentCanvasX = value.canvasX; this.agentCanvasY = value.canvasY;
-      this.agentCanvasWidth = value.canvasWidth; this.agentCanvasHeight = value.canvasHeight;
-      if (Math.abs(this.agentRulerInset-value.rulerInset) > 0.0001) {
-        animateTo({duration: 120, curve: Curve.Linear}, () => { this.agentRulerInset = value.rulerInset; });
-      }
       if (value.ready === undefined) return;
       this.stats = value;
       const researchTest = AppStorage.get<string>('researchSelftest') ?? '';
@@ -436,6 +443,8 @@ struct Index {
     this.agent.cancel();
     this.pageAlive = false;
     this.privacy.dispose();
+    if (this.canvasLayoutTimer >= 0) clearInterval(this.canvasLayoutTimer);
+    this.canvasLayoutTimer = -1;
     if (this.timer >= 0) clearInterval(this.timer);
     if (this.win) {
       this.win.off('avoidAreaChange');
@@ -1218,11 +1227,11 @@ struct Index {
               TextInput({text: this.agentKeyInput, placeholder: 'API Key'}).type(InputType.Password)
                 .onChange((value: string) => { this.agentKeyInput = value; })
               Row({space: 8}) {
-                Button(this.agent.text('保存密钥', 'Save key')).enabled(this.agentKeyInput.trim().length > 0)
+                Button(this.agent.text('保存密钥', 'Save key')).backgroundColor(Color.Transparent).fontColor(TINT).enabled(this.agentKeyInput.trim().length > 0)
                   .onClick(() => { this.saveAgentKey(); })
-                Button(this.agent.text('删除密钥', 'Delete key')).enabled(this.agentKey.length > 0)
+                Button(this.agent.text('删除密钥', 'Delete key')).backgroundColor(Color.Transparent).fontColor('#FF6961').enabled(this.agentKey.length > 0)
                   .onClick(() => { this.deleteAgentKey(); })
-                Button(this.agent.text('获取密钥', 'Get a key')).onClick(() => {
+                Button(this.agent.text('获取密钥', 'Get a key')).backgroundColor(Color.Transparent).fontColor(TINT).onClick(() => {
                   this.context().startAbility({action: 'ohos.want.action.viewData', uri: AGENT_PROVIDERS[this.agentProviderIndex].keyURL}).catch(() => {
                     this.agentConfigurationError = this.agent.text('无法打开浏览器', 'Could not open the browser');
                   });
@@ -1246,17 +1255,24 @@ struct Index {
       if (this.agentVisible) {
         Column({ space: 10 }) {
           Row() {
-            Button('⚙').accessibilityText(this.agent.text('API 密钥设置', 'API key settings'))
+            Button({ type: ButtonType.Normal }) {
+              SymbolGlyph($r('sys.symbol.gearshape')).fontSize(20).fontColor([TINT])
+            }.width(40).height(40).backgroundColor(Color.Transparent).accessibilityText(this.agent.text('API 密钥设置', 'API key settings'))
               .onClick(() => { this.agentKeyInput = ''; this.agentSettings = !this.agentSettings; })
             Select([{value:'DeepSeek'}, {value:'OpenAI'}]).selected(this.agentProviderIndex)
-              .value(AGENT_PROVIDERS[this.agentProviderIndex].title)
+              .value(AGENT_PROVIDERS[this.agentProviderIndex].title).font({size:14}).width(100)
+              .backgroundColor(Color.Transparent).fontColor(TINT)
               .onSelect((index: number) => { this.selectAgentProvider(index); })
             Select(this.agentModels.map((model: string): SelectOption => { return { value: model }; }))
-              .value(this.agentModel || this.agent.text('选择模型', 'Select model')).layoutWeight(1)
+              .value(this.agentModel || this.agent.text('选择模型', 'Select model')).font({size:12}).layoutWeight(1)
+              .backgroundColor(Color.Transparent).fontColor(TINT)
               .enabled(this.agentKey.length > 0 && !this.agentBusy)
               .onSelect((index: number) => { this.agent.resetConversation(); this.agentModel = this.agentModels[index]; this.agent.model = this.agentModel;
                 this.agentPreferences().putSync('model.'+AGENT_PROVIDERS[this.agentProviderIndex].id,this.agentModel); this.agentPreferences().flush(); })
-            Button(this.agent.text('收起', 'Close')).onClick(() => { this.agentVisible = false; })
+            Button({ type: ButtonType.Normal }) {
+              SymbolGlyph($r('sys.symbol.chevron_down')).fontSize(18).fontColor([TINT])
+            }.width(40).height(40).backgroundColor(Color.Transparent)
+              .accessibilityText(this.agent.text('收起', 'Close')).onClick(() => { this.agentVisible = false; })
           }.width('100%')
           if (!this.agentConsent && this.agentKey.length > 0) {
             Row({ space: 8 }) {
@@ -1302,7 +1318,10 @@ struct Index {
           if (this.agentBusy) {
             Button(this.agent.text('停止', 'Stop')).fontSize(14).backgroundColor('#345C78').onClick(() => this.agent.cancel())
           } else {
-            Button(this.agentOutcome.length ? this.agent.text('查看', 'View') : this.agent.text('输入', 'Write')).fontSize(14)
+            Button({ type: ButtonType.Normal }) {
+              SymbolGlyph($r('sys.symbol.message_on_message')).fontSize(20).fontColor([LABEL])
+            }.width(40).height(40).backgroundColor(Color.Transparent)
+              .accessibilityText(this.agentOutcome.length ? this.agent.text('查看', 'View') : this.agent.text('输入', 'Write'))
               .onClick(() => { this.agentVisible = true; if (!this.agentKey.length) this.agentSettings=true; })
           }
         }.padding({ left: 16, right: 8 }).height(54).borderRadius(27)

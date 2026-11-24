@@ -60,6 +60,18 @@ napi_value Background(napi_env env, napi_callback_info) {
   return Undefined(env);
 }
 
+napi_value CanvasLayout(napi_env env, napi_callback_info) {
+  const auto layout = Host::Get().CanvasLayout();
+  napi_value result;
+  napi_create_array_with_length(env, layout.size(), &result);
+  for (uint32_t i = 0; i < layout.size(); ++i) {
+    napi_value value;
+    napi_create_double(env, layout[i], &value);
+    napi_set_element(env, result, i, value);
+  }
+  return result;
+}
+
 napi_value Status(napi_env env, napi_callback_info) {
   auto text = Host::Get().Status();
   napi_value result;
@@ -87,8 +99,9 @@ napi_value Register(napi_env env, napi_value exports) {
       {"initialize", nullptr, Initialize, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"command", nullptr, Command, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"background", nullptr, Background, nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"canvasLayout", nullptr, CanvasLayout, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"status", nullptr, Status, nullptr, nullptr, nullptr, napi_default, nullptr}};
-  napi_define_properties(env, exports, 4, properties);
+  napi_define_properties(env, exports, 5, properties);
   napi_value value;
   bool has = false;
   napi_has_named_property(env, exports, OH_NATIVE_XCOMPONENT_OBJ, &has);
