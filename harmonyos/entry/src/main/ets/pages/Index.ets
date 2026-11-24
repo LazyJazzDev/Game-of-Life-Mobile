@@ -394,7 +394,7 @@ struct Index {
         });
       }
       const smoke = AppStorage.get<string>('agentSmoke') ?? '';
-      if (value.ready && this.opened && smoke.length > 0 && !this.agentSmokeStarted && this.agentKeyImported && this.research.ready) {
+      if (value.ready && this.opened && smoke.length > 0 && !this.agentSmokeStarted && this.agentKeyImported && this.agentModel.length > 0 && this.research.ready) {
         this.agentSmokeStarted = true; this.agentVisible = true; this.agentConsent = true;
         this.agentInput = smoke; this.agentSend();
       }
