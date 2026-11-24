@@ -338,7 +338,7 @@ int main(int argc, char **argv) {
       game.Game()->CompleteConfirmation(false);
       Check(snapshot() == original, "Cancel reset changed cells");
       tap(576, 96);
-      Check(game.Game()->ConfirmationRequest() == 2, "Randomize did not request confirmation");
+      Check(game.Game()->ConfirmationRequest() == 3, "Random built-in did not request confirmation");
       game.Game()->CompleteConfirmation(false);
       Check(snapshot() == original, "Cancel randomize changed cells");
       {
@@ -360,6 +360,40 @@ int main(int argc, char **argv) {
             "Confirmed reset did not clear canvas");
       std::filesystem::remove(session_path);
       std::cout << "PASS confirmation and session restart: exact cells, canceled actions, atomic checkpoint failure\n";
+      const auto first_revision = game.Game()->ConfirmationRevision();
+      Check(game.AgentCommand(R"({"action":"reset"})").find("\"ok\":true") != std::string::npos,
+            "Consecutive reset not accepted");
+      Check(game.Game()->ConfirmationRevision() > first_revision, "Confirmation revision was reused");
+      game.Game()->CompleteConfirmation(false);
+      Check(game.AgentCommand(R"({"action":"reset"})").find("\"ok\":true") != std::string::npos,
+            "Second consecutive reset not accepted");
+      Check(game.Game()->ConfirmationRevision() > first_revision + 1, "Second revision was reused");
+      game.Game()->CompleteConfirmation(false);
+      tap(576, 96);
+      Check(game.Game()->ConfirmationRequest() == 3, "Random built-in button bypassed confirmation");
+      game.Game()->CompleteConfirmation(true);
+      Check(game.Game()->FileRequest() == 3, "Random built-in did not request a host import");
+      Check(snapshot() == empty, "Random built-in cleared or randomized before import");
+      const auto builtin_path = session_path.string() + ".cells";
+      {
+        std::ofstream file(builtin_path);
+        file << "!Name: block\nOO\nOO\n";
+      }
+      Check(game.Game()->CompleteFile(builtin_path).empty(), "Random built-in import failed");
+      const auto imported = snapshot();
+      uint64_t population = 0;
+      for (auto word : imported)
+        while (word) {
+          ++population;
+          word &= word - 1;
+        }
+      Check(population == 4, "Random built-in did not replace canvas with imported pattern");
+      std::filesystem::remove(builtin_path);
+      Check(game.AgentCommand(R"({"action":"reset"})").find("\"ok\":true") != std::string::npos,
+            "Cleanup reset not accepted");
+      game.Game()->CompleteConfirmation(true);
+      std::cout << "PASS consecutive confirmation revisions and atomic random built-in import\n";
+
       window->MagnifyEvent().InvokeCallbacks(
           grassland::rhi::MagnifyGesture{1.0e-6, 320, 400, grassland::rhi::MagnifyPhase::kUpdate});
       Settle(game);
@@ -378,7 +412,8 @@ int main(int argc, char **argv) {
           grassland::rhi::MagnifyGesture{0.5, 320, 400, grassland::rhi::MagnifyPhase::kUpdate});
       Settle(game);
       Check(same_grid(Pixels(game), overview), "Overview zoom went below the full-world fit limit");
-      tap(576, 96);
+      Check(game.AgentCommand(R"({"action":"randomize"})").find("\"ok\":true") != std::string::npos,
+            "Density setup failed");
       game.Game()->CompleteConfirmation(true);
       Settle(game);
       auto random_overview = Pixels(game);

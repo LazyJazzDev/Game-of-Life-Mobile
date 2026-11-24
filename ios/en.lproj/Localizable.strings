@@ -42,3 +42,11 @@
 "Reset" = "Reset";
 
 "Randomize" = "Randomize";
+
+"Load a random built-in pattern?" = "Load a random built-in pattern?";
+
+"This will replace the canvas with a randomly selected built-in pattern." = "This will replace the canvas with a randomly selected built-in pattern.";
+
+"Load" = "Load";
+
+"Built-in patterns are unavailable." = "Built-in patterns are unavailable.";

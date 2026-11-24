@@ -46,6 +46,7 @@ class DesktopGameSession {
   grassland::rhi::IImage *Image() const;
   life_demo::HostedWindow *Window() const;
   int ConfirmationRequest() const;
+  uint64_t ConfirmationRevision() const;
   void CompleteConfirmation(bool accepted);
   std::string SaveSession(const std::string &path);
   std::string RestoreSession(const std::string &path);

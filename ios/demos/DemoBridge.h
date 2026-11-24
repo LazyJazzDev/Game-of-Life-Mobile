@@ -16,8 +16,8 @@ typedef void (^DemoProgress)(double frameSeconds,
         resources:(NSURL *)resources
          progress:(DemoProgress)progress NS_SWIFT_NAME(start(view:resources:progress:));
 @property(nonatomic, copy, nullable) void (^canvasLayoutChanged)(CGRect bounds, double rulerInset);
-@property(nonatomic, copy, nullable) void (^confirmationRequest)(NSInteger action);
-- (void)completeConfirmation:(BOOL)accepted;
+@property(nonatomic, copy, nullable) void (^confirmationRequest)(NSInteger action, uint64_t request);
+- (void)completeConfirmation:(BOOL)accepted request:(uint64_t)request;
 - (void)cancelAgentConfirmation;
 @property(nonatomic, copy, nullable) void (^fileRequest)(NSInteger action);
 // bounds is the tapped slider as fractions of the view.

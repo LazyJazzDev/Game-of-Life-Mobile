@@ -18,6 +18,7 @@
   DemoProgress _progress;
   std::atomic<uint64_t> _generation;
   BOOL _active, _busy, _failed, _filePending, _confirmationPending;
+  uint64_t _lastConfirmationRevision;
   std::string _sessionPath;
   void (^_agentConfirmationCompletion)(NSString *);
   id _resignObserver;
@@ -70,6 +71,7 @@
   _failed = NO;
   _filePending = NO;
   _confirmationPending = NO;
+  _lastConfirmationRevision = 0;
   if (!_resignObserver) {
     __weak DemoRenderer *weakSelf = self;
     _resignObserver = [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillResignActiveNotification
@@ -176,7 +178,7 @@
 // slower simulation deadlines. Dispatch timers are not accurate frame clocks.
 - (void)scheduleGameFrame:(double)delay {
   uint64_t wake = ++_wakeRevision;
-  if (!_active || !std::isfinite(delay)) {
+  if (!_active || _confirmationPending || !std::isfinite(delay)) {
     _view.paused = YES;
     return;
   }
@@ -328,11 +330,13 @@
   });
 }
 
-- (void)completeConfirmation:(BOOL)accepted {
+- (void)completeConfirmation:(BOOL)accepted request:(uint64_t)request {
   const uint64_t generation = _generation;
   dispatch_async(LongMarchRenderQueue(), ^{
-    if (self->_generation == generation && self->_session)
-      self->_session->Game()->CompleteConfirmation(accepted);
+    if (self->_generation != generation || !self->_session || !self->_session->Game()->ConfirmationRequest() ||
+        (request && self->_session->Game()->ConfirmationRevision() != request) || (!request && accepted))
+      return;
+    self->_session->Game()->CompleteConfirmation(accepted);
     dispatch_async(dispatch_get_main_queue(), ^{
       self->_confirmationPending = NO;
       if (self->_agentConfirmationCompletion) {
@@ -348,7 +352,7 @@
 
 - (void)cancelAgentConfirmation {
   if (_agentConfirmationCompletion)
-    [self completeConfirmation:NO];
+    [self completeConfirmation:NO request:0];
 }
 
 - (void)checkpointCanvas {
@@ -381,7 +385,7 @@
 }
 
 - (void)drawInMTKView:(MTKView *)view {
-  if (!_active || _busy || _failed)
+  if (!_active || _busy || _failed || _confirmationPending)
     return;
   if (_presentInFlight >= 2) {
     [self scheduleGameFrame:1.0 / 120.0];
@@ -405,6 +409,8 @@
       double seconds = 0;
       double nextFrameDelay = 0;
       NSInteger frames = 0;
+      int confirmation = 0;
+      uint64_t confirmationRevision = 0;
       try {
         if (self->_generation == generation && self->_session) {
           auto start = std::chrono::steady_clock::now();
@@ -415,17 +421,13 @@
             auto game = self->_session->Game();
             nextFrameDelay = game->NextFrameDelay();
             int action = game->FileRequest();
-            int confirmation = game->ConfirmationRequest();
+            confirmation = game->ConfirmationRequest();
+            confirmationRevision = game->ConfirmationRevision();
             const auto sizeRequest = game->TakeSizeControlRequest();
             const auto sizeBounds = sizeRequest.x ? game->SizeControlBounds(sizeRequest.x) : glm::vec4{0.0f};
             const CGRect sizeRect =
                 CGRectMake(sizeBounds.x, sizeBounds.y, sizeBounds.z - sizeBounds.x, sizeBounds.w - sizeBounds.y);
             dispatch_async(dispatch_get_main_queue(), ^{
-              if (self->_generation == generation && confirmation && !self->_confirmationPending &&
-                  self.confirmationRequest) {
-                self->_confirmationPending = YES;
-                self.confirmationRequest(confirmation);
-              }
               if (self->_generation == generation && action && !self->_filePending && self.fileRequest) {
                 self->_filePending = YES;
                 self.fileRequest(action);
@@ -562,6 +564,15 @@
           if (failure)
             self->_failed = YES;
           if (!failure) {
+            // Present only after this frame has finished submitting. While the
+            // native alert owns input, stop requesting drawables on the main
+            // thread; confirmation callbacks still run on the render queue.
+            if (confirmation && confirmationRevision != self->_lastConfirmationRevision && self.confirmationRequest) {
+              self->_confirmationPending = YES;
+              self->_lastConfirmationRevision = confirmationRevision;
+              [self scheduleGameFrame:INFINITY];
+              self.confirmationRequest(confirmation, confirmationRevision);
+            }
             bool inputPending = inputRevision != self->_inputRevision;
             self->_gameSleeping = !inputPending && !std::isfinite(nextFrameDelay);
             double delay = inputPending ? 0 : nextFrameDelay - seconds;

@@ -42,3 +42,11 @@
 "Reset" = "重置";
 
 "Randomize" = "随机化";
+
+"Load a random built-in pattern?" = "随机载入内置图案？";
+
+"This will replace the canvas with a randomly selected built-in pattern." = "这会用随机选中的内置图案替换当前画布。";
+
+"Load" = "载入";
+
+"Built-in patterns are unavailable." = "无法读取内置图案。";

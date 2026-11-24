@@ -106,6 +106,10 @@ class GameOfLife : public Application {
     return confirmation_request_;
   }
 
+  uint64_t ConfirmationRevision() const {
+    return confirmation_revision_;
+  }
+
   void CompleteConfirmation(bool accepted);
   std::string SaveSession(const std::string &path);
   std::string RestoreSession(const std::string &path);
@@ -159,6 +163,7 @@ class GameOfLife : public Application {
   void ApplyDestructiveAction(int action);
   bool native_confirmation_{};
   int confirmation_request_{};
+  uint64_t confirmation_revision_{};
   bool confirmation_was_playing_{};
   int hosted_file_action_{};
   int hosted_size_axis_{};

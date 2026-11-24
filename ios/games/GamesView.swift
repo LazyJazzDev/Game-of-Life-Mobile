@@ -784,23 +784,24 @@ private struct DesktopGameView: UIViewRepresentable {
       view?.renderer.requestFileAction(1)
     }
 
-    func confirmDestructiveAction(_ action: Int) {
+    func confirmDestructiveAction(_ action: Int, request:UInt64) {
       guard let view, let root = view.window?.rootViewController,
         root.presentedViewController == nil
       else {
-        view?.renderer.completeConfirmation(false)
+        view?.renderer.completeConfirmation(false, request:request)
         return
       }
       let reset = action == 1
+      let builtin = action == 3
       let alert = UIAlertController(
-        title: NSLocalizedString(reset ? "Reset canvas?" : "Randomize canvas?", comment: ""),
-        message: NSLocalizedString(reset ? "This will clear all cells on the canvas." : "This will replace all cells with a new random pattern.", comment: ""),
+        title: NSLocalizedString(reset ? "Reset canvas?" : builtin ? "Load a random built-in pattern?" : "Randomize canvas?", comment: ""),
+        message: NSLocalizedString(reset ? "This will clear all cells on the canvas." : builtin ? "This will replace the canvas with a randomly selected built-in pattern." : "This will replace all cells with a new random pattern.", comment: ""),
         preferredStyle: .alert)
       alert.addAction(UIAlertAction(title: NSLocalizedString("Cancel", comment: ""), style: .cancel) { [weak view] _ in
-        view?.renderer.completeConfirmation(false)
+        view?.renderer.completeConfirmation(false, request:request)
       })
-      alert.addAction(UIAlertAction(title: NSLocalizedString(reset ? "Reset" : "Randomize", comment: ""), style: .destructive) { [weak view] _ in
-        view?.renderer.completeConfirmation(true)
+      alert.addAction(UIAlertAction(title: NSLocalizedString(reset ? "Reset" : builtin ? "Load" : "Randomize", comment: ""), style: .destructive) { [weak view] _ in
+        view?.renderer.completeConfirmation(true, request:request)
       })
       root.present(alert, animated: true)
     }
@@ -865,6 +866,20 @@ private struct DesktopGameView: UIViewRepresentable {
       guard let view, let root = view.window?.rootViewController, root.presentedViewController == nil
       else {
         cancel()
+        return
+      }
+      if action == 3 {
+        guard let pattern = BuiltinPattern.all.randomElement() else {
+          view.renderer.completeFile("") { [weak self] _ in self?.error(NSLocalizedString("Built-in patterns are unavailable.", comment:"")) }
+          return
+        }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("RandomBuiltin.cells")
+        do {
+          try pattern.cells.write(to:url,atomically:true,encoding:.utf8)
+          view.renderer.completeFile(url.path) { [weak self] message in self?.error(message) }
+        } catch {
+          view.renderer.completeFile("") { [weak self] _ in self?.error(error.localizedDescription) }
+        }
         return
       }
       // LONGMARCH_SMOKE_PATTERN opens a built-in pattern by name instead of the library.
@@ -991,8 +1006,8 @@ private struct DesktopGameView: UIViewRepresentable {
       if abs(agent.rulerInset-inset) > 0.0001 { agent.rulerInset = inset }
     }
     context.coordinator.error = { status(0, $0) }
-    view.renderer.confirmationRequest = { [weak coordinator = context.coordinator] action in
-      coordinator?.confirmDestructiveAction(action)
+    view.renderer.confirmationRequest = { [weak coordinator = context.coordinator] action, request in
+      coordinator?.confirmDestructiveAction(action, request:request)
     }
     view.renderer.fileRequest = { [weak coordinator = context.coordinator] action in
       coordinator?.request(action)

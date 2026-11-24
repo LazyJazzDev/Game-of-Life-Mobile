@@ -92,6 +92,7 @@ class NativeStatus {
   canvasX: number = 0; canvasY: number = 0; canvasWidth: number = 1; canvasHeight: number = 1; rulerInset: number = 0;
   fileRequest: number = 0;
   confirmationRequest: number = 0;
+  confirmationRevision: number = 0;
   fileRevision: number = 0;
   agentId: number = 0;
   agentReply: string = "";
@@ -374,6 +375,7 @@ struct Index {
     }
     const startup = AppStorage.get<string>('gameStartupError') ?? '';
     if (startup.length > 0) this.alert(this.text('game_error'), startup);
+    this.lastConfirmationRevision = 0;
     this.trackSafeArea();
     // Read only five cached layout scalars at display cadence. Keep business JSON at 4 Hz.
     this.canvasLayoutTimer = setInterval(() => {
@@ -405,8 +407,7 @@ struct Index {
         this.agentSmokeStarted = true; this.agentVisible = true; this.agentConsent = true;
         this.agentInput = smoke; this.agentSend();
       }
-      if (value.confirmationRequest === 0) this.confirmationBusy = false;
-      else if (!this.confirmationBusy) this.confirmDestructiveAction(value.confirmationRequest);
+      this.updateConfirmation(value);
       if (value.ready && !this.opened) this.open();
       if (value.sizeAxis !== this.sizeAxis) {
         this.sizeAxis = value.sizeAxis;
@@ -506,23 +507,27 @@ struct Index {
     this.alert(this.text('game_error'), error);
   }
 
-  private confirmationBusy: boolean = false;
-  private confirmDestructiveAction(action: number): void {
-    this.confirmationBusy = true;
+  private lastConfirmationRevision: number = 0;
+  private updateConfirmation(value: NativeStatus): void {
+    if (value.confirmationRequest !== 0 && value.confirmationRevision !== this.lastConfirmationRevision)
+      this.confirmDestructiveAction(value.confirmationRequest, value.confirmationRevision);
+  }
+  private confirmDestructiveAction(action: number, revision: number): void {
+    this.lastConfirmationRevision = revision;
     let finished = false;
     const complete = (accepted: boolean): void => {
       if (finished) return;
       finished = true;
-      this.send({ type: 'confirm', value: accepted });
-      // Keep the guard until native.status acknowledges the completed request.
+      this.send({ type: 'confirm', value: accepted, request:revision });
+      // Revision distinguishes consecutive requests even if polling misses the idle state.
     };
     this.getUIContext().showAlertDialog({
-      title: this.text(action === 1 ? 'reset_canvas_title' : 'randomize_canvas_title'),
-      message: this.text(action === 1 ? 'reset_canvas_message' : 'randomize_canvas_message'),
+      title: action === 3 ? this.agent.text('随机载入内置图案？', 'Load a random built-in pattern?') : this.text(action === 1 ? 'reset_canvas_title' : 'randomize_canvas_title'),
+      message: action === 3 ? this.agent.text('这会用随机选中的内置图案替换当前画布。', 'This will replace the canvas with a randomly selected built-in pattern.') : this.text(action === 1 ? 'reset_canvas_message' : 'randomize_canvas_message'),
       autoCancel: true,
       cancel: () => complete(false),
       primaryButton: { value: $r('app.string.cancel'), action: () => complete(false) },
-      secondaryButton: { value: this.text(action === 1 ? 'reset_canvas' : 'randomize_canvas'),
+      secondaryButton: { value: action === 3 ? this.agent.text('载入','Load') : this.text(action === 1 ? 'reset_canvas' : 'randomize_canvas'),
         fontColor: DESTRUCTIVE, action: () => complete(true) }
     });
   }
@@ -721,6 +726,15 @@ struct Index {
   // document picker is one link away.
   private fileAction(action: number): void {
     this.fileBusy = true;
+    if (action === 3) {
+      const patterns = this.loadBuiltins();
+      if (patterns.length > 0) this.openBuiltin(patterns[Math.floor(Math.random()*patterns.length)]);
+      else this.finishFile(async () => {
+        await this.completeFile('');
+        this.alert(this.text('game_error'),this.agent.text('无法读取内置图案。','Built-in patterns are unavailable.'));
+      });
+      return;
+    }
     this.libraryHandled = false;
     this.librarySave = action !== 1;
     this.librarySearch = '';
@@ -1067,6 +1081,17 @@ struct Index {
       await this.selectAgentProvider(index, false);
     } catch (_) { this.agentConfigurationError = this.agent.text('无法安全保存密钥，请重试。', 'Could not securely save the key. Please retry.'); }
   }
+  private confirmDeleteAgentKey(): void {
+    const index = this.agentProviderIndex;
+    this.getUIContext().showAlertDialog({
+      title: this.agent.text('删除 API Key？', 'Delete API key?'),
+      message: this.agent.text('将从此设备移除 ', 'Remove the ')+AGENT_PROVIDERS[index].title+
+        this.agent.text(' 的密钥。再次使用时需要重新填写，不会注销服务商账户。', ' key from this device. You will need to enter it again to use this provider. Your provider account is unaffected.'),
+      primaryButton: {value:this.agent.text('取消','Cancel'), action:()=>{}},
+      secondaryButton: {value:this.agent.text('删除','Delete'), fontColor:DESTRUCTIVE,
+        action:()=>{ if (this.agentProviderIndex === index) this.deleteAgentKey(); }}
+    });
+  }
   private async deleteAgentKey(): Promise<void> {
     const index = this.agentProviderIndex;
     try {
@@ -1230,7 +1255,7 @@ struct Index {
                 Button(this.agent.text('保存密钥', 'Save key')).backgroundColor(Color.Transparent).fontColor(TINT).enabled(this.agentKeyInput.trim().length > 0)
                   .onClick(() => { this.saveAgentKey(); })
                 Button(this.agent.text('删除密钥', 'Delete key')).backgroundColor(Color.Transparent).fontColor('#FF6961').enabled(this.agentKey.length > 0)
-                  .onClick(() => { this.deleteAgentKey(); })
+                  .onClick(() => { this.confirmDeleteAgentKey(); })
                 Button(this.agent.text('获取密钥', 'Get a key')).backgroundColor(Color.Transparent).fontColor(TINT).onClick(() => {
                   this.context().startAbility({action: 'ohos.want.action.viewData', uri: AGENT_PROVIDERS[this.agentProviderIndex].keyURL}).catch(() => {
                     this.agentConfigurationError = this.agent.text('无法打开浏览器', 'Could not open the browser');

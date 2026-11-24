@@ -1,0 +1,22 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const ts=require('/Applications/DevEco-Studio.app/Contents/tools/hvigor/hvigor-ohos-plugin/node_modules/typescript');
+const source=fs.readFileSync('harmonyos/entry/src/main/ets/pages/Index.ets','utf8');
+const start=source.indexOf('  private lastConfirmationRevision:');
+const end=source.indexOf('  private open():',start);
+assert.ok(start>=0 && end>start);
+const output=ts.transpileModule('class Fixture { '+source.slice(start,end)+' } globalThis.Fixture=Fixture;', {compilerOptions:{target:ts.ScriptTarget.ES2020}}).outputText;
+const context={DESTRUCTIVE:'#f00',$r:x=>x};vm.createContext(context);vm.runInContext(output,context);
+const ui=new context.Fixture(),dialogs=[],commands=[];
+ui.agent={text:(_,en)=>en};ui.text=x=>x;ui.getUIContext=()=>({showAlertDialog:dialog=>dialogs.push(dialog)});ui.send=command=>commands.push(command);
+ui.updateConfirmation({confirmationRequest:1,confirmationRevision:1});
+ui.updateConfirmation({confirmationRequest:1,confirmationRevision:1});
+assert.equal(dialogs.length,1);
+dialogs[0].secondaryButton.action();dialogs[0].cancel();
+assert.equal(commands.length,1);assert.equal(commands[0].request,1);assert.equal(commands[0].value,true);
+// Agent issues another reset before the 4 Hz poll ever observes request=0.
+ui.updateConfirmation({confirmationRequest:1,confirmationRevision:2});
+assert.equal(dialogs.length,2);dialogs[1].primaryButton.action();
+assert.equal(commands[1].request,2);assert.equal(commands[1].value,false);
+ui.updateConfirmation({confirmationRequest:3,confirmationRevision:3});
+assert.equal(dialogs[2].title,'Load a random built-in pattern?');
+console.log('PASS consecutive requests without an idle poll, one-shot callbacks, cancellation and random-pattern prompt');

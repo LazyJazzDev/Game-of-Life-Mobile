@@ -267,6 +267,9 @@ void Host::Execute(const std::string &json) {
     Resize();
     dirty_ = true;
   } else if (type == "confirm" && game_) {
+    // Ignore callbacks from an obsolete dialog, never approve a newer request.
+    if (!game_->ConfirmationRequest() || uint64_t(Number(c, "request")) != game_->ConfirmationRevision())
+      return;
     const bool accepted = Boolean(c, "value");
     game_->CompleteConfirmation(accepted);
     if (agent_confirmation_id_) {
@@ -410,6 +413,7 @@ void Host::Publish() {
     number("rulerInset", game_->CanvasRulerInset());
   }
   number("confirmationRequest", game_ ? game_->ConfirmationRequest() : 0);
+  number("confirmationRevision", game_ ? game_->ConfirmationRevision() : 0);
   number("fileRequest", game_ ? game_->FileRequest() : 0);
   number("fileRevision", file_revision_);
   number("agentId", agent_id_);

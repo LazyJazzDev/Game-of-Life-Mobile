@@ -666,6 +666,7 @@ struct AgentPanel: View {
   @ObservedObject var agent:LifeAgent
   @State private var input=""
   @State private var settings=false
+  @State private var confirmKeyDeletion=false
   @State private var keyInput=""
   @FocusState private var focused:Bool
   var body:some View {
@@ -756,7 +757,7 @@ struct AgentPanel: View {
               Button(agent.text("保存密钥","Save key")) {
                 if agent.saveKey(keyInput) { keyInput="" }
               }.disabled(keyInput.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
-              if agent.keyReady { Button(agent.text("删除密钥","Delete key"),role:.destructive) { agent.deleteKey();keyInput="" } }
+              if agent.keyReady { Button(agent.text("删除密钥","Delete key"),role:.destructive) { confirmKeyDeletion=true } }
             }
             Toggle(agent.text("允许将消息及必要的画布数据发送给 ","Allow messages and necessary canvas data to be sent to ")+agent.provider.title,isOn:$agent.consent)
             Text(agent.text("密钥仅保存在此设备的安全存储中，不内置应用密钥。仅使用助手时向所选服务商发送请求，费用由你的 API 账户承担。","Your key stays in this device’s secure storage. Requests go to the selected provider only when using the assistant and are billed to your API account.")).font(.footnote)
@@ -764,6 +765,12 @@ struct AgentPanel: View {
           }.navigationTitle(agent.text("助手设置","Agent settings"))
             .toolbar { Button(agent.text("完成","Done")) { settings=false } }
         }.presentationDetents([.medium])
+          .alert(agent.text("删除 API Key？", "Delete API key?"), isPresented:$confirmKeyDeletion) {
+            Button(agent.text("取消", "Cancel"), role:.cancel) {}
+            Button(agent.text("删除", "Delete"), role:.destructive) { agent.deleteKey(); keyInput="" }
+          } message: {
+            Text(agent.text("将从此设备移除 ", "Remove the ")+agent.provider.title+agent.text(" 的密钥。再次使用时需要重新填写，不会注销服务商账户。", " key from this device. You will need to enter it again to use this provider. Your provider account is unaffected."))
+          }
       }
   }
   private func send() { let value=input;input="";focused=false;agent.send(value) }

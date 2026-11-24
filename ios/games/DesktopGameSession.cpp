@@ -120,6 +120,10 @@ int DesktopGameSession::ConfirmationRequest() const {
   return life_->ConfirmationRequest();
 }
 
+uint64_t DesktopGameSession::ConfirmationRevision() const {
+  return life_->ConfirmationRevision();
+}
+
 void DesktopGameSession::CompleteConfirmation(bool accepted) {
   life_->CompleteConfirmation(accepted);
 }

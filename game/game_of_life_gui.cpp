@@ -92,7 +92,7 @@ void GameOfLife::CustomOnInit() {
   randomize_button_ = std::make_unique<RandomizeButton>(this, &cell_grid_, &white_icon_model.value());
   if (tiled_enabled_) {
     refresh_button_->SetResetHandler([this] { RequestDestructiveAction(1); });
-    randomize_button_->SetRandomizeHandler([this] { RequestDestructiveAction(2); });
+    randomize_button_->SetRandomizeHandler([this] { RequestDestructiveAction(3); });
   }
   open_button_ = std::make_unique<FileButton>(this, &white_icon_model.value(), FileButton::Kind::kOpen,
                                               [this] { RequestFileAction(FileAction::kOpen); });
@@ -832,6 +832,13 @@ void GameOfLife::InitCells(int width, int height) {
 // The experimental full-world format is identified by a versioned magic header.
 // Ordinary text .cells patterns remain supported for importing small designs.
 void GameOfLife::ApplyDestructiveAction(int action) {
+  if (action == 3) {
+    // The mobile host picks a bundled pattern and completes the ordinary import path.
+    // Do not clear the canvas before a valid replacement has been loaded.
+    hosted_file_action_ = 3;
+    hosted_was_playing_ = false;
+    return;
+  }
   pending_fill_ = action == 1 ? 0 : 1;
   pending_pattern_.clear();
   pending_toggles_.clear();
@@ -845,7 +852,9 @@ void GameOfLife::RequestDestructiveAction(int action) {
   }
   if (confirmation_request_ || hosted_file_action_)
     return;
+  EndAgentPreview();
   confirmation_request_ = action;
+  ++confirmation_revision_;
   confirmation_was_playing_ = pause_play_button_->IsPlaying();
   pause_play_button_->SetPlaying(false);
   pending_steps_ = 0;
@@ -856,8 +865,9 @@ void GameOfLife::CompleteConfirmation(bool accepted) {
     return;
   if (accepted)
     ApplyDestructiveAction(confirmation_request_);
+  const bool importing = accepted && confirmation_request_ == 3;
   confirmation_request_ = 0;
-  pause_play_button_->SetPlaying(confirmation_was_playing_);
+  pause_play_button_->SetPlaying(importing ? false : confirmation_was_playing_);
   simulation_clock_ = {};
   ResetFrameClock();
 }
