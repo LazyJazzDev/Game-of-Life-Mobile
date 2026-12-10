@@ -11,6 +11,35 @@ from pathlib import Path
 import shutil
 import tempfile
 import subprocess
+import struct
+
+
+def validate_spirv_bindings(payload: bytes):
+    """Maleoon's compiler cannot handle Slang's aliased buffer descriptors."""
+    if len(payload) < 20 or len(payload) % 4:
+        raise ValueError('Invalid SPIR-V length')
+    words = struct.unpack(f'<{len(payload) // 4}I', payload)
+    if words[0] != 0x07230203:
+        raise ValueError('Invalid SPIR-V magic')
+    decorations = {}
+    offset = 5
+    while offset < len(words):
+        count, opcode = words[offset] >> 16, words[offset] & 0xffff
+        if count == 0 or offset + count > len(words):
+            raise ValueError('Invalid SPIR-V instruction')
+        if opcode == 71 and count == 4:  # OpDecorate
+            target, decoration, value = words[offset + 1:offset + 4]
+            if decoration in (33, 34):  # Binding, DescriptorSet
+                decorations.setdefault(target, {})[decoration] = value
+        offset += count
+    bindings = set()
+    for values in decorations.values():
+        if 33 not in values or 34 not in values:
+            continue
+        binding = (values[34], values[33])
+        if binding in bindings:
+            raise ValueError(f'Aliased SPIR-V descriptor at set {binding[0]}, binding {binding[1]}')
+        bindings.add(binding)
 
 
 def stage(source: Path, output: Path, compiler: Path, checker: Path):
@@ -38,6 +67,8 @@ def stage(source: Path, output: Path, compiler: Path, checker: Path):
             digest = hashlib.sha256(str(len(payload)).encode() + b':' + payload).hexdigest().encode()
             if data[:64] != digest or (shader.name.startswith('slang-') and payload[:4] != b'\x03\x02\x23\x07'):
                 raise ValueError(f'Invalid SPIR-V cache: {shader.name}')
+            if shader.name.startswith('slang-'):
+                validate_spirv_bindings(payload)
         files = []
         for path in sorted(bundle.rglob('*')):
             if path.is_file():

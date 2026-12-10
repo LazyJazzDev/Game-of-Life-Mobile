@@ -11,7 +11,8 @@ inline PipelineLayoutDesc TiledLayout(bool lookup) {
                      {1, BINDING_RW_BYTE_ADDRESS_BUFFER, 1, SHADER_VISIBILITY_COMPUTE},
                      {2, BINDING_UNIFORM_BUFFER, 1, SHADER_VISIBILITY_COMPUTE},
                      {3, BINDING_RW_BYTE_ADDRESS_BUFFER, 1, SHADER_VISIBILITY_COMPUTE},
-                     {5, BINDING_RW_BYTE_ADDRESS_BUFFER, 1, SHADER_VISIBILITY_COMPUTE}}}};
+                     {5, BINDING_RW_BYTE_ADDRESS_BUFFER, 1, SHADER_VISIBILITY_COMPUTE},
+                     {6, BINDING_RW_BYTE_ADDRESS_BUFFER, 1, SHADER_VISIBILITY_COMPUTE}}}};
   if (lookup)
     layout.groups[0].bindings.push_back({4, BINDING_BYTE_ADDRESS_BUFFER, 1, SHADER_VISIBILITY_COMPUTE});
   return layout;
@@ -26,8 +27,9 @@ inline const char *TiledEntry(uint32_t index, bool lookup) {
                            "MipGlobal",
                            "ViewPeak",
                            "ViewPeakReduce",
-                           "ViewGainSmooth"};
-  return index < 9 ? entries[index] : nullptr;
+                           "ViewGainSmooth",
+                           "TemporalAccumulate"};
+  return index < 10 ? entries[index] : nullptr;
 }
 
 inline std::vector<std::pair<std::string, std::string>> TiledDefines(uint64_t local_words,

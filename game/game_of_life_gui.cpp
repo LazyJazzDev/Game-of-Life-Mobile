@@ -237,15 +237,18 @@ void GameOfLife::CustomOnUpdate() {
 
   simulation_clock_.Advance(
       simulation_elapsed,
-      !agent_preview_active_ && pause_play_button_->IsPlaying() && file_action_ == FileAction::kNone,
-      speed_toggle_button_->SpeedLevel(), [this] {
+      !capture_lightning_frozen_ && !agent_preview_active_ && pause_play_button_->IsPlaying() &&
+          file_action_ == FileAction::kNone,
+      speed_toggle_button_->SpeedLevel(),
+      [this] {
         if (tiled_enabled_)
           ++pending_steps_;
         else {
           update_step(cell_grid_width_, cell_grid_height_, cell_grid_.data(), boundary_button_->Mode());
           ++simulation_steps_;
         }
-      });
+      },
+      FrameWorkSeconds(), FrameIterationSeconds(), !TemporalDisplay());
 
   // Synchronize after stepping so the new generation is visible in this frame.
   // One pass over the cells: animate, collect the shader data and remember
@@ -491,7 +494,7 @@ void GameOfLife::LayoutCells() {
   const float reference_extent =
       control_pixel_size_ > 0.0f ? control_pixel_size_ * 9.0f : std::min(viewport.x, viewport.y);
   const float fitted_unit = tiled_enabled_
-                                ? reference_extent * (0.95f / 64.0f)
+                                ? (capture_cell_pixels_ > 0 ? capture_cell_pixels_ : reference_extent * (0.95f / 64.0f))
                                 : std::min(viewport.y / cell_grid_height_, viewport.x / cell_grid_width_) * 0.95f;
   if (tiled_enabled_) {
     const auto limit = glm::max(
@@ -507,6 +510,18 @@ void GameOfLife::LayoutCells() {
                                cell_unit * 0.5f +
                            grid_view_.pan;
   cell_input_->Layout(origin, cell_unit, {playground_left_, playground_top_, playground_right_, playground_bottom_});
+}
+
+bool GameOfLife::MeasureFrameWork() const {
+  return !agent_preview_active_ && pause_play_button_->IsPlaying() && file_action_ == FileAction::kNone &&
+         speed_toggle_button_->SpeedLevel() == SimulationClock::kLightning;
+}
+
+bool GameOfLife::TemporalDisplay() const {
+  return tiled_enabled_ && !agent_preview_active_ && pause_play_button_->IsPlaying() &&
+         file_action_ == FileAction::kNone && speed_toggle_button_->SpeedLevel() == SimulationClock::kLightning &&
+         SimulationClock::TemporalViewport(playground_right_ - playground_left_, cell_input_->Unit(),
+                                           temporal_width_limit_);
 }
 
 void GameOfLife::DrawCellGrid() {
@@ -529,7 +544,8 @@ void GameOfLife::DrawCellGrid() {
         {GetModelMatrix(low, high - low, 0.4f), glm::vec4{grid_origin, cell_input_->Unit(), kPlaygroundBrightness},
          glm::uvec4{agent_preview_active_ ? 9u : 6u,
                     GridDetail::At(cell_input_->Unit(), float(std::min(FramebufferSize().x, FramebufferSize().y)))
-                        .Packed(sidebar_),
+                            .Packed(sidebar_) |
+                        (TemporalDisplay() ? (1u << 19) : 0u),
                     TiledLife::kWorldSize, TiledLife::kWorldSize},
          glm::vec4{playground_left_, playground_top_, playground_right_, playground_bottom_}});
     return;
@@ -542,7 +558,7 @@ void GameOfLife::DrawCellGrid() {
 }
 
 void GameOfLife::DrawGridRuler() {
-  if (!tiled_enabled_)
+  if (!tiled_enabled_ || capture_cell_pixels_ > 0)
     return;
   const float alpha = ruler_timing_.Opacity(grassland::GetTimeSeconds());
   if (alpha <= 0)
@@ -900,7 +916,7 @@ std::string GameOfLife::RestoreSession(const std::string &path) {
 
 std::string GameOfLife::SaveTiledState(const std::string &path) {
   rhi::ObjPtr<rhi::ICommandContext> commands = Queue()->CreateCommandContext();
-  if (!commands || !PrepareScene(commands.Get()))
+  if (!commands || !PrepareSimulation(commands.Get()))
     return "Could not prepare the grid for saving";
   std::vector<uint32_t> packed(tiled_life_.WordCount());
   rhi::ObjPtr<rhi::IDownloadToken> download = commands->CmdDownloadBuffer(tiled_life_.Cells(), 0, packed.size() * 4);
@@ -951,7 +967,10 @@ void GameOfLife::QueueCenteredPattern() {
   }
 }
 
-bool GameOfLife::PrepareScene(rhi::ICommandContext *commands) {
+bool GameOfLife::PrepareSimulation(rhi::ICommandContext *commands) {
+  // Keep the fixed capture scene at its final generation.
+  if (capture_lightning_frozen_)
+    return true;
   if (!tiled_enabled_)
     return true;
   if (!tiled_ready_)
@@ -970,12 +989,35 @@ bool GameOfLife::PrepareScene(rhi::ICommandContext *commands) {
     if (!tiled_life_.Toggle(commands, cell.x, cell.y))
       return false;
   pending_toggles_.clear();
+  glm::uvec4 temporal_region{0};
+  if (TemporalDisplay()) {
+    const auto origin = cell_input_->Origin();
+    const float pitch = cell_input_->Unit();
+    const glm::ivec2 first =
+        glm::clamp(glm::ivec2(glm::floor((glm::vec2{playground_left_, playground_top_} - origin) / pitch)),
+                   glm::ivec2{0}, glm::ivec2{TiledLife::kWorldSize});
+    const glm::ivec2 end =
+        glm::clamp(glm::ivec2(glm::ceil((glm::vec2{playground_right_, playground_bottom_} - origin) / pitch)), first,
+                   glm::ivec2{TiledLife::kWorldSize});
+    temporal_region = {first.x, first.y, end.x - first.x, end.y - first.y};
+  }
+  if (!tiled_life_.BeginTemporalFrame(commands, temporal_region))
+    return false;
+  SetTemporalStorage(tiled_life_.TemporalCounts());
   for (uint32_t i = 0; i < pending_steps_; ++i) {
     if (!tiled_life_.Step(commands, boundary_button_->Mode() == BoundaryMode::kPeriodic))
       return false;
     ++simulation_steps_;
   }
   pending_steps_ = 0;
+  return true;
+}
+
+bool GameOfLife::PrepareScene(rhi::ICommandContext *commands) {
+  if (!tiled_enabled_)
+    return true;
+  if (!tiled_ready_)
+    return false;
   if (agent_preview_active_ && !agent_preview_pending_.empty()) {
     if (!agent_preview_->Upload(commands, agent_preview_pending_))
       return false;
@@ -1064,6 +1106,52 @@ void GameOfLife::SetControlPixelSize(float pixels) {
   }
 }
 
+void GameOfLife::SetCaptureCellPixels(float pixels) {
+  if (std::isfinite(pixels) && pixels > 0 && capture_cell_pixels_ != pixels) {
+    capture_cell_pixels_ = pixels;
+    OnWindowSize();
+  }
+}
+
+bool GameOfLife::CaptureLightning(uint32_t steps_per_frame, uint32_t frames) {
+  if (capture_cell_pixels_ <= 0 || !tiled_ready_ || agent_preview_active_ || steps_per_frame < 1 ||
+      steps_per_frame > 64 || frames < 1 || frames > 120)
+    return false;
+  capture_lightning_frozen_ = false;
+  if (agent_view_elapsed_ < 0.35f) {
+    grid_view_.zoom = agent_view_target_zoom_;
+    grid_view_.pan = {};
+    LayoutCells();
+    grid_view_.pan = -agent_view_target_center_ * cell_input_->Unit();
+    LayoutCells();
+    agent_view_elapsed_ = 0.35f;
+  }
+  // Fixed Gosper composition includes both the gun and its emitted stream at
+  // generation 240, using the host's common physical-DPI zoom reference.
+  grid_view_.pan = -glm::vec2{20.0f, 24.0f} * cell_input_->Unit();
+  LayoutCells();
+  pause_play_button_->SetPlaying(true);
+  speed_toggle_button_->SetSpeedLevel(SimulationClock::kLightning);
+  simulation_clock_ = {};
+  const auto initial_steps = simulation_steps_;
+  for (uint32_t frame = 0; frame < frames; ++frame) {
+    pending_steps_ = steps_per_frame;
+    rhi::ObjPtr<rhi::ICommandContext> commands = Queue()->CreateCommandContext();
+    if (!commands || !PrepareSimulation(commands.Get())) {
+      pause_play_button_->SetPlaying(false);
+      return false;
+    }
+    rhi::ObjPtr<rhi::ISubmissionToken> submitted = commands->Submit();
+    if (!submitted || !submitted->WaitHost()) {
+      pause_play_button_->SetPlaying(false);
+      return false;
+    }
+  }
+  capture_lightning_frozen_ = true;
+  ResetAnimationClock();
+  return simulation_steps_ - initial_steps == uint64_t(steps_per_frame) * frames;
+}
+
 void GameOfLife::SetControlOcclusions(const std::vector<glm::vec4> &regions) {
   if (!precise_occlusions_ || control_occlusions_ != regions) {
     precise_occlusions_ = true;
@@ -1089,7 +1177,7 @@ double GameOfLife::NextFrameDelay() const {
     return 0;
   if (cells_animating_)
     return 0;
-  const double normal = pause_play_button_->IsPlaying() && !agent_preview_active_
+  const double normal = !capture_lightning_frozen_ && pause_play_button_->IsPlaying() && !agent_preview_active_
                             ? simulation_clock_.NextStepDelay(speed_toggle_button_->SpeedLevel())
                             : std::numeric_limits<double>::infinity();
   return tiled_enabled_ ? ruler_timing_.NextDelay(grassland::GetTimeSeconds(), normal) : normal;
@@ -1104,7 +1192,7 @@ glm::vec4 GameOfLife::CanvasBounds() const {
 }
 
 float GameOfLife::CanvasRulerInset() const {
-  if (!tiled_enabled_ || FramebufferSize().y <= 0)
+  if (!tiled_enabled_ || capture_cell_pixels_ > 0 || FramebufferSize().y <= 0)
     return 0;
   const float font = std::max(
       9.0f, control_pixel_size_ > 0
@@ -1142,7 +1230,7 @@ bool GameOfLife::AgentControl(const std::string &action, double value, double x,
     pause_play_button_->SetPlaying(false);
     pending_steps_ += uint32_t(value);
     rhi::ObjPtr<rhi::ICommandContext> commands = Queue()->CreateCommandContext();
-    if (!commands || !PrepareScene(commands.Get()))
+    if (!commands || !PrepareSimulation(commands.Get()))
       return false;
     rhi::ObjPtr<rhi::ISubmissionToken> submitted = commands->Submit();
     if (!submitted || !submitted->WaitHost())
@@ -1170,7 +1258,7 @@ bool GameOfLife::AgentEdit(const std::vector<glm::ivec3> &cells) {
       return false;
   pause_play_button_->SetPlaying(false);
   rhi::ObjPtr<rhi::ICommandContext> commands = Queue()->CreateCommandContext();
-  if (!commands || !PrepareScene(commands.Get()))
+  if (!commands || !PrepareSimulation(commands.Get()))
     return false;
   std::vector<uint32_t> packed(tiled_life_.WordCount());
   rhi::ObjPtr<rhi::IDownloadToken> download = commands->CmdDownloadBuffer(tiled_life_.Cells(), 0, packed.size() * 4);
@@ -1213,7 +1301,7 @@ bool GameOfLife::AgentStamp(const std::vector<glm::ivec4> &rectangles,
       return false;
   }
   rhi::ObjPtr<rhi::ICommandContext> commands = Queue()->CreateCommandContext();
-  if (!commands || !PrepareScene(commands.Get()))
+  if (!commands || !PrepareSimulation(commands.Get()))
     return false;
   std::vector<uint32_t> packed(tiled_life_.WordCount());
   rhi::ObjPtr<rhi::IDownloadToken> download = commands->CmdDownloadBuffer(tiled_life_.Cells(), 0, packed.size() * 4);
@@ -1266,7 +1354,7 @@ bool GameOfLife::AgentRegionSummary(int x, int y, int width, int height, uint64_
       x > 8192 - width || y > 8192 - height)
     return false;
   rhi::ObjPtr<rhi::ICommandContext> commands = Queue()->CreateCommandContext();
-  if (!commands || !PrepareScene(commands.Get()))
+  if (!commands || !PrepareSimulation(commands.Get()))
     return false;
   std::vector<uint32_t> packed(tiled_life_.WordCount());
   rhi::ObjPtr<rhi::IDownloadToken> download = commands->CmdDownloadBuffer(tiled_life_.Cells(), 0, packed.size() * 4);
@@ -1291,7 +1379,7 @@ bool GameOfLife::AgentRead(int x, int y, int width, int height, std::vector<glm:
       x > 8192 - width || y > 8192 - height)
     return false;
   rhi::ObjPtr<rhi::ICommandContext> commands = Queue()->CreateCommandContext();
-  if (!commands || !PrepareScene(commands.Get()))
+  if (!commands || !PrepareSimulation(commands.Get()))
     return false;
   std::vector<uint32_t> packed(tiled_life_.WordCount());
   rhi::ObjPtr<rhi::IDownloadToken> download = commands->CmdDownloadBuffer(tiled_life_.Cells(), 0, packed.size() * 4);
@@ -1332,7 +1420,12 @@ bool GameOfLife::AgentPreview(const std::vector<glm::ivec2> &cells, int width, i
   agent_preview_active_ = true;
   cell_input_->SetSuspended(true);
   SetCellStorage(agent_preview_->Cells(), agent_preview_->Mipmaps());
-  AgentFit(-width / 2, -height / 2, width, height);
+  // Store captures use the same physical cell size on every display. Fitting
+  // the preview to each viewport would undo that reference on tablets.
+  if (capture_cell_pixels_ > 0)
+    AgentControl("view", 3.0, 0.0, -8.0);
+  else
+    AgentFit(-width / 2, -height / 2, width, height);
   ResetAnimationClock();
   return true;
 }

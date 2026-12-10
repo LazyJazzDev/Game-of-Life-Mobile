@@ -398,6 +398,38 @@ int main(int argc, char **argv) {
   if (!submit_upload() || !verify_steps(4, false) || !verify_steps(12, true))
     return 30;
   std::cout << "PASS dormant tiles, cross-corner edits, uploads, clear and boundary-mode wakeups\n";
+  // Exercise temporal on/off/on transitions and count sleeping cells as well.
+  cpu.assign(512 * 512, 0);
+  for (int x = 254; x <= 256; ++x)
+    cpu[255 * 512 + x] = 1;
+  for (int y = 260; y <= 261; ++y)
+    for (int x = 260; x <= 261; ++x)
+      cpu[y * 512 + x] = 1;
+  if (!submit_upload())
+    return 60;
+  for (bool enabled : {true, false, true}) {
+    const glm::uvec4 region = enabled ? glm::uvec4{250, 250, 16, 16} : glm::uvec4{0};
+    std::vector<uint32_t> counts(region.z * region.w, 0);
+    commands = queue->CreateCommandContext();
+    if (!simulation.BeginTemporalFrame(commands.Get(), region))
+      return 61;
+    for (int step = 0; step < 8; ++step) {
+      if (!simulation.Step(commands.Get()))
+        return 62;
+      cpu = Reference(cpu, 512);
+      for (uint32_t y = 0; y < region.w; ++y)
+        for (uint32_t x = 0; x < region.z; ++x)
+          counts[y * region.z + x] += cpu[(y + region.y) * 512 + x + region.x];
+    }
+    std::vector<uint32_t> result(8 + counts.size());
+    download = commands->CmdDownloadBuffer(simulation.TemporalCounts(), 0, result.size() * 4);
+    submission = commands->Submit();
+    if (!download || !submission || !submission->WaitHost() || !download->CopyTo(result.data(), result.size() * 4))
+      return 63;
+    if (result[4] != (enabled ? 8u : 0u) || (enabled && !std::equal(counts.begin(), counts.end(), result.begin() + 8)))
+      return 64;
+  }
+  std::cout << "PASS temporal on/off/on: exact live counts, sleeping cells and stale buffer reset\n";
   if (argc >= 4 && std::string(argv[3]) == "lookup") {
     // Shift each 4x4 input by one so the central output is even-aligned.
     life_demo::TiledLife exhaustive;

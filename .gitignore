@@ -24,12 +24,19 @@ harmonyos/.clangd
 # DevEco signing material written under the project by mistake; never commit
 harmonyos/Users/
 
+# Local AppGallery Connect API credentials
+agc-apiclient-*.json
+
 # Local AI provider credentials
 tools/*.key
+tools/deepseek-review-key.txt
 
 # Generated Agent runtime assets and local credential
 harmonyos/entry/src/main/resources/rawfile/AgentCredential.key
 harmonyos/entry/src/main/resources/rawfile/agent-system.txt
+harmonyos/entry/src/main/resources/rawfile/agent-system-en.txt
+harmonyos/entry/src/main/resources/rawfile/agent-system-zh.txt
+harmonyos/entry/src/main/resources/rawfile/store-agent-scene.json
 harmonyos/entry/src/main/resources/rawfile/agent-research.js
 harmonyos/entry/src/main/resources/rawfile/agent-preview.js
 harmonyos/entry/src/main/resources/rawfile/research.html

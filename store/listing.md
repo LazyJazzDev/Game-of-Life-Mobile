@@ -23,16 +23,22 @@
 - 双指缩放、拖动平移；坐标尺以画布中心为原点，帮助定位细节
 
 【演化控制】
-- 四档速度：每秒 2、4、10 代，以及每秒 60 代的闪电模式
+- 四档速度：每秒 4、10、60 代，以及不限迭代速度的闪电模式
+- 闪电模式在放大观察时用亮度呈现细胞在多代中的存活比例，让短周期振荡更容易看见
 - 两种边界：环绕边界（从一侧离开会从另一侧回来），或固定边界（网格外视为空白）
 
 【保存与分享】
 - 把自己的图案保存到应用内的「我的图案」
 - 可导入传统 .cells 文本图案；完整画布以稀疏索引和压缩格式保存，并兼容旧版完整画布存档
 
+【可选 AI 助手】
+- 用自然语言探索图案，让 Agent 放置结构、控制演化并核验结果
+- 支持接入 DeepSeek，需自行提供服务商 API Key；网络和 API 费用由服务商账号承担
+- Key 保存在本机系统安全存储中；允许发送后，对话及必要的画布和工具结果直接发送给所选服务商
+
 【安心使用】
 - 无广告、无需注册，核心模拟可离线使用；系统文件选择器仅访问你选定的文件
-- 适合所有年龄，可用于课堂演示与自主探索
+- 可用于课堂演示与自主探索；未成年人使用 AI 服务须遵守服务商年龄要求并由监护人指导
 
 内置图案改编自 Stephen A. Silver 等编写的 Life Lexicon，以 CC BY-SA 3.0 授权（https://creativecommons.org/licenses/by-sa/3.0/）。
 
@@ -40,11 +46,17 @@
 生命游戏,康威,细胞自动机,元胞自动机,滑翔机,数学,编程,科普,复杂系统,模拟
 
 **新版本说明**：
-新增 16384 × 16384 大画布，支持缩放、平移和中心坐标尺。改进大网格演化与显示，新增稀疏压缩存档并兼容旧存档；优化平板与折叠屏布局及屏幕切换。
+
+• 新增 DeepSeek Agent 接入，用自然语言探索、构建和验证生命游戏图案
+• 提升演化速度上限，更快观察图案的长期变化
+• 优化闪电模式显示，让高速演化中的振荡细节更清晰
+• 优化界面布局与多设备适配，提升操作体验
+• 改进 AI 服务配置与保存体验，下次打开即可继续使用
+• 完善隐私说明，让 AI 交互的数据使用更透明
 
 ## English
 
-**App name**: Game of Life: Playground (App Store; the Chinese listing is 生命游戏 - Game of Life)
+**App name**: Game of Life: Infinite (App Store; the Chinese listing is 生命游戏 - Game of Life)
 
 **Subtitle** (App Store, 30 characters max):
 Conway's cellular automaton
@@ -68,16 +80,22 @@ CREATE YOUR OWN
 - Pinch to zoom and drag to pan; centered coordinate rulers help you find your way
 
 CONTROL THE EVOLUTION
-- Four speeds: 2, 4 and 10 generations per second, plus a 60-generations-per-second lightning mode
+- Four speeds: 4, 10 and 60 generations per second, plus unrestricted lightning mode
+- Zoom in during lightning mode to see brightness reflect each cell's live-time ratio across generations, revealing fast oscillations
 - Two boundaries: wrapping edges, where cells leaving one side return on the other, or fixed edges with empty space beyond
 
 SAVE AND SHARE
 - Keep your creations in My Patterns inside the app
 - Import traditional .cells text patterns. Save complete worlds using a sparse, compressed format, with support for older full-world saves
 
+OPTIONAL AI ASSISTANT
+- Explore patterns in natural language: ask Agent to place structures, advance the simulation and verify results
+- Connect to DeepSeek with your own API key; internet access is required and provider charges apply to your API account
+- Keys stay in system secure storage. After sending consent, conversation context and relevant canvas/tool results go directly to your chosen provider
+
 PRIVATE BY DESIGN
 - No ads or account required. The core simulation works offline; the system file picker accesses only the files you choose
-- Suitable for all ages, in the classroom or on your own
+- Explore independently or in the classroom; minors using AI need guardian guidance and must meet the provider's age requirements
 
 Built-in patterns are adapted from the Life Lexicon by Stephen A. Silver et al. and licensed under CC BY-SA 3.0 (https://creativecommons.org/licenses/by-sa/3.0/).
 
@@ -85,15 +103,19 @@ Built-in patterns are adapted from the Life Lexicon by Stephen A. Silver et al. 
 game of life,conway,cellular automaton,glider,life lexicon,math,simulation,emergence,science
 
 **What's new**:
-Explore a new 16,384 × 16,384 canvas with zoom, pan and centered coordinate rulers. This update improves large-world simulation and rendering, adds sparse compressed saves with legacy-save support, and refines tablet and foldable layouts and display transitions.
+
+• Added DeepSeek Agent support to explore, build and verify Game of Life patterns in natural language
+• Increased the simulation speed limit to explore long-term pattern evolution faster
+• Improved lightning mode visuals to reveal oscillations during rapid evolution
+• Refined interface layouts and device adaptation for a smoother experience
+• Improved AI service setup and saved preferences so you can pick up where you left off
+• Clarified privacy information for greater transparency around AI interactions
 
 ## HarmonyOS privacy wording
 
-The updated HarmonyOS build removes gravity sensor access and keeps button icons
-fixed. Use this wording only with the sensor-free package:
-
-- 无广告、无需注册，游戏离线运行；不读取重力传感器信息。
-- No ads or account; the game runs offline and does not read gravity sensor information.
-
-Remove the gravity sensor privacy label when replacing the previously submitted
-package. Earlier sensor-reading packages must not be resubmitted with this label.
+Version 1.0.3 uses gravity samples locally to rotate icons while the foreground
+game is portrait-locked and system auto-rotation is enabled, after privacy consent.
+Samples are neither retained nor transmitted. The core simulation works offline;
+optional AI and public-source research require internet access. Keep hosted privacy
+text and store declarations consistent with `docs/privacy/index.html` and the
+actual release package; do not reuse the sensor-free 1.0.2 declaration.

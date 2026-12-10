@@ -115,3 +115,55 @@ Protocol regressions: `node harmonyos/tests/agent.cjs` and
 `node harmonyos/tests/research_find.cjs` cover premature final text, malformed
 completion, waiting, cancellation, retained-document search beyond excerpts,
 and the existing long-running loop behavior.
+
+## Autonomous return construction (Astra trial)
+
+A fresh simulator trial with `gpt-6-astra` constructed
+`Autonomous_Return_Counter_50` using the Life Lexicon's kickback reaction and
+three-glider LWSS synthesis. The Agent discovered and composed the reactions
+during the trial; no construction recipe was supplied in the prompt.
+
+The initial 50 cells form ten eastbound gliders arranged as symmetric wings.
+Their internal separations encode a finite countdown: opposing vertical
+velocities close each gap while every input moves east. Internal collisions
+produce the signals for two westbound LWSSs, consuming all initial components.
+This is a deforming composite with a geometric timer, not a rigid periodic
+spaceship containing a binary register. The returned pair maintains fixed
+spacing and moves west by two cells every four generations.
+
+For the demonstrated delay parameter 192:
+
+- Initial bounds: `x = -67…-26`, `y = -171…171`.
+- Through generation 196, all components evolve independently; at generation
+  192 their horizontal displacement is 48 cells east.
+- The first internal interaction occurs at generation 197. The entire reaction
+  region is initially empty, with no stationary reflector or trigger.
+- Stable return begins at generation 285; generation 288 has 18 live cells.
+- At generation 448, all remaining cells are at `x = -83…-79`, past the original
+  starting range. There is no outgoing parent, debris, or extra signal left.
+
+Independent Python B3/S23 stepping and native Golly HashLife agree. Delay
+parameters 192, 208, 224, and 256 were verified, including another 4096
+generations of exact westward translation after return. This validates those
+configurations, not arbitrary spacing changes. Native iOS canvas population
+and region hashes also match independent evolution at the observed stages.
+The canvas used non-wrapping boundaries and only generation stepping after the
+initial placement.
+
+Source: https://github.com/dvgrn/life-lexicon
+Local RLE templates, Agent trace, and independent verification scripts/reports
+are retained in `out/agent/astra-returning-ship/`. These results are not bundled
+as prior Agent knowledge. Mate 70 was not used.
+
+## Connection diagnostics (build 67)
+
+OpenAI availability is based on an unauthenticated /models connectivity probe.
+Any HTTP response establishes transport connectivity, including authentication,
+quota and service errors; those remain ordinary API errors on actual requests.
+Only transport failure triggers StoreKit/Cloudflare regional diagnostics. CHN or
+CN selects the mainland hint; other/unknown regions select the generic network
+hint. Both offer retry. A reachable server is never blocked by region alone.
+
+The simulator-only GOL_REGION_REVIEW_SCENE=mainland fixture represents failed
+connectivity plus a CHN storefront and uses the production decision/UI. It is
+not a live mainland network test and is excluded from physical-device builds.

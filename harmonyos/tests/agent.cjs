@@ -4,6 +4,8 @@ let suiteFinished=false;
 process.on('beforeExit',()=>assert.ok(suiteFinished,'test stopped with an unresolved async step'));
 const vm = require('node:vm');
 const ts = require('/Applications/DevEco-Studio.app/Contents/tools/hvigor/hvigor-ohos-plugin/node_modules/typescript');
+const networkAPI = {};
+vm.runInNewContext(ts.transpileModule(fs.readFileSync('harmonyos/entry/src/main/ets/agent/AgentNetwork.ets','utf8'), {compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText, {exports:networkAPI,require:()=>({http:{}})});
 const source = fs.readFileSync('harmonyos/entry/src/main/ets/agent/LifeAgent.ets', 'utf8');
 const output = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
 let activeHandlers;
@@ -33,7 +35,7 @@ const http = { RequestMethod: { POST:'POST' }, createHttp() {
 }};
 class Decoder { constructor() { this.value = new TextDecoder(); } decodeToString(bytes, options) { return this.value.decode(bytes, options); } }
 const exportsObject = {};
-vm.runInNewContext(output, {exports:exportsObject, require(name) {return name === '@kit.ArkTS' ? {util:{TextDecoder:Decoder}} : {http};}, setInterval,clearInterval,Date});
+vm.runInNewContext(output, {exports:exportsObject, require(name) {if(name === './AgentNetwork') return networkAPI;return name === '@kit.ArkTS' ? {util:{TextDecoder:Decoder}} : {http};}, setInterval,clearInterval,Date});
 function fixtureAgent() {
   const agent=new exportsObject.LifeAgent();
   assert.equal(agent.model,'','model selection must come from user configuration');
@@ -94,7 +96,12 @@ function reply(message, finish = 'stop', terminate = true) {
   };
   await a.send('full task'); assert.equal(round,4); assert.equal(continued,1);
   assert.ok(a.trace.some(x=>x.name==='task_complete' && JSON.parse(x.result).ok===false && JSON.parse(x.result).next_action.includes('array')));
-  assert.ok(requests.at(-3).messages.at(-1).content.includes('Audit the original request'));
+  assert.ok(requests.at(-3).messages.at(-1).content.includes('检查原始请求'));
+  a.zh=false;round=0;
+  respond=async()=>++round===1 ? reply({content:'Still working'},'stop',false) : reply({content:'Verified'});
+  await a.send('Continue in English');
+  assert.ok(requests.at(-1).messages.at(-1).content.includes('Audit the original request'));
+  a.zh=true;
   respond=async()=>reply({tool_calls:[{id:'wait',function:{name:'task_wait',arguments:JSON.stringify({question:'请选择需要保留的画布',reason:'destructive_confirmation'})}}]},'tool_calls');
   await a.send('wait'); assert.equal(a.progress,'等待你的信息'); assert.equal(a.lines.at(-1).text,'请选择需要保留的画布');
   // Cancellation also interrupts a model that keeps returning prose without tools.
@@ -140,7 +147,7 @@ function reply(message, finish = 'stop', terminate = true) {
   assert.equal(actionCount,2,'resuming must not replay interrupted actions automatically');
   assert.ok(sent.some(m=>m.content==='Build and verify the entire eight-bit circuit'));
   assert.ok(sent.some(m=>m.tool_call_id==='saved'));
-  assert.ok(sent.some(m=>m.content?.includes('may already have taken effect')));
+  assert.ok(sent.some(m=>m.content?.includes('可能已经生效')));
   assert.ok(!sent.some(m=>m.tool_calls?.some(c=>['edit1','edit2'].includes(c.id))));
   assert.ok(!sent.some(m=>['edit1','edit2'].includes(m.tool_call_id)));
   // Confirmation stays inside the same tool loop. Completion cannot bypass a
@@ -192,7 +199,7 @@ function reply(message, finish = 'stop', terminate = true) {
   resolveResponse(reply({content:'Finished after reasoning'}));await slow;
   assert.equal(transport.lines.at(-1).text,'Finished after reasoning');
   respond=async()=>{throw Object.assign(new Error('Operation timeout'),{code:2300028});};
-  await transport.send('Network failure');assert.ok(transport.lines.at(-1).text.includes('未能连接'));
+  await transport.send('Network failure');assert.ok(transport.lines.at(-1).text.includes('网络无法连接'));
   respond=async()=>{activeHandlers.headersReceive?.({});throw Object.assign(new Error('Operation timeout'),{code:2300028});};
   await transport.send('No acceptance');assert.ok(transport.lines.at(-1).text.includes('尚未收到任务接收确认'));
   respond=async()=>{
@@ -260,5 +267,6 @@ function reply(message, finish = 'stop', terminate = true) {
   assert.equal(requests[1].input.at(-1).type,'function_call_output');
   console.log('PASS OpenAI tool loop and provider-specific request fields');
   suiteFinished=true;
+  a.resetConversation(); assert.equal(a.lines.length,0); assert.equal(a.activities.length,0); assert.equal(a.progress,''); assert.equal(a.liveResponse,'');
   console.log('PASS DeepSeek SSE UTF-8/tool fragments, reasoning replay, completion recovery, cancellation, retained context, consent and HTTP errors');
 })().catch(e=>{console.error(e);process.exit(1);});

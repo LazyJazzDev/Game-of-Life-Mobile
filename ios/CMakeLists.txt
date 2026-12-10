@@ -2,6 +2,15 @@ cmake_minimum_required(VERSION 3.25)
 project(GameOfLife LANGUAGES C CXX OBJCXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_OBJCXX_STANDARD 17)
+# Retain symbols in optimized device archives for App Store crash reports.
+# Set this before adding engine dependencies so their frames are symbolicated too.
+if(CMAKE_GENERATOR STREQUAL "Xcode")
+  set(CMAKE_XCODE_ATTRIBUTE_GCC_GENERATE_DEBUGGING_SYMBOLS YES)
+  set(CMAKE_XCODE_ATTRIBUTE_DEBUG_INFORMATION_FORMAT "dwarf-with-dsym")
+  foreach(language C CXX OBJCXX)
+    string(APPEND CMAKE_${language}_FLAGS_RELEASE " -g")
+  endforeach()
+endif()
 option(GOL_PREPARE "Build the macOS shader preparation tool (requires Slang and SPIRV-Cross)" OFF)
 option(GOL_AGENT_DIAGNOSTICS "Enable isolated physical-device Agent diagnostics" OFF)
 option(GOL_APP "Build the SwiftUI application" ON)
@@ -117,13 +126,29 @@ if(GOL_APP AND CMAKE_SYSTEM_NAME STREQUAL "iOS")
   set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/agent/hashlife" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
   set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/agent/agent-tools.json" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
   set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/agent/knowledge-sources.json" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+  foreach(language en zh)
+    set(prompt_file "${CMAKE_CURRENT_SOURCE_DIR}/agent/agent-system-${language}.txt")
+    target_sources(${target} PRIVATE "${prompt_file}")
+    set_source_files_properties("${prompt_file}" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+  endforeach()
+  if(CMAKE_OSX_SYSROOT MATCHES "iphonesimulator")
+    set(store_scene "${CMAKE_CURRENT_SOURCE_DIR}/../mobile/store-agent-scene.json")
+    target_sources(${target} PRIVATE "${store_scene}")
+    set_source_files_properties("${store_scene}" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+  endif()
   set_source_files_properties("${bundle_resources}" ${assets} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
   # An Icon Composer icon: layered Liquid Glass on iOS 26, flat renderings before.
   set_source_files_properties(${assets} PROPERTIES XCODE_EXPLICIT_FILE_TYPE folder.iconcomposer.icon)
   foreach(file ${strings})
     get_filename_component(language "${file}" DIRECTORY)
     get_filename_component(language "${language}" NAME)
-    set_source_files_properties(${file} PROPERTIES MACOSX_PACKAGE_LOCATION Resources/${language})
+    # Xcode's copy phase preserves the source .lproj directory itself.
+    # Adding it to the destination as well creates zh-Hans.lproj/zh-Hans.lproj.
+    if(CMAKE_GENERATOR STREQUAL "Xcode")
+      set_source_files_properties(${file} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+    else()
+      set_source_files_properties(${file} PROPERTIES MACOSX_PACKAGE_LOCATION Resources/${language})
+    endif()
   endforeach()
   # Folder resources otherwise copy only at configure time; shader preparation can
   # add nested cache files without changing the folder timestamp seen by Ninja.
@@ -149,6 +174,7 @@ if(GOL_APP AND CMAKE_SYSTEM_NAME STREQUAL "iOS")
   target_link_libraries(${target} PRIVATE gol_host "-framework Security" "-framework SwiftUI" "-framework CoreGraphics" "-framework MetalKit")
   target_compile_options(${target} PRIVATE "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>")
   set(gol_info_plist "${CMAKE_CURRENT_SOURCE_DIR}/gol/Info.plist")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${gol_info_plist}")
   if(NOT CMAKE_GENERATOR STREQUAL "Xcode")
     file(READ "${gol_info_plist}" gol_info_text)
     string(REPLACE "$(EXECUTABLE_NAME)" "${target}" gol_info_text "${gol_info_text}")
@@ -162,6 +188,8 @@ if(GOL_APP AND CMAKE_SYSTEM_NAME STREQUAL "iOS")
     XCODE_ATTRIBUTE_ASSETCATALOG_COMPILER_APPICON_NAME "AppIcon"
     XCODE_ATTRIBUTE_SWIFT_OBJC_BRIDGING_HEADER "${CMAKE_CURRENT_SOURCE_DIR}/GameBridge.h"
     XCODE_ATTRIBUTE_SWIFT_VERSION "5.0"
+    XCODE_ATTRIBUTE_GCC_GENERATE_DEBUGGING_SYMBOLS YES
+    XCODE_ATTRIBUTE_DEBUG_INFORMATION_FORMAT "dwarf-with-dsym"
     XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2"
     XCODE_ATTRIBUTE_CODE_SIGN_STYLE Automatic
     XCODE_ATTRIBUTE_ENABLE_USER_SCRIPT_SANDBOXING NO

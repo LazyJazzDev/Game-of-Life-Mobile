@@ -1,0 +1,19 @@
+{
+  "id": "ai-glider",
+  "elapsedSeconds": 8,
+  "rle": "x = 24, y = 48, rule = B3/S23\n10b3o$10bo$11bo!",
+  "zh": {
+    "provider": "deepseek",
+    "model": "deepseek-flash",
+    "prompt": "放置一艘滑翔机，运行四代，验证它的位移和活细胞数。",
+    "reply": "已完成四代演化，仍有 5 个活细胞。正在比对前后的坐标，核验形状与位移。",
+    "progress": "正在核验滑翔机的位移…"
+  },
+  "en": {
+    "provider": "deepseek",
+    "model": "deepseek-flash",
+    "prompt": "Place a glider, advance four generations, and verify its displacement and live-cell count.",
+    "reply": "Four generations complete; 5 cells remain alive. Comparing the coordinates to verify the shape and displacement.",
+    "progress": "Verifying the glider’s displacement…"
+  }
+}

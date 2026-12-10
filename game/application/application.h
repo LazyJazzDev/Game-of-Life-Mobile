@@ -52,8 +52,22 @@ class Application {
     if (slot && !Check(slot->WaitHost(), "Wait hosted frame slot"))
       return false;
     slot.Release();
+    // Drawable acquisition and host presentation occur outside this interval.
+    // Await this frame's completion so feedback includes GPU simulation and
+    // rendering rather than just the time needed to enqueue commands.
+    const double start = grassland::GetTimeSeconds();
     OnUpdate();
-    return !failed_ && OnRender();
+    if (failed_ || !OnRender())
+      return false;
+    if (MeasureFrameWork()) {
+      const auto &submitted = submissions_[(submission_index_ + submissions_.size() - 1) % submissions_.size()];
+      if (!submitted || !Check(submitted->WaitHost(), "Measure completed frame work"))
+        return false;
+      frame_work_seconds_ = grassland::GetTimeSeconds() - start;
+    } else {
+      frame_work_seconds_ = 0;
+    }
+    return true;
   }
 
   void CloseHosted() {
@@ -130,7 +144,27 @@ class Application {
   void UnregisterListener(Listener *listener);
 
  protected:
-  // Record simulation on the same queue before any scene draws.
+  virtual bool MeasureFrameWork() const {
+    return false;
+  }
+
+  void SetTemporalStorage(rhi::IBuffer *buffer) {
+    cell_temporal_ = rhi::ObjPtr<rhi::IBuffer>::Retain(buffer);
+  }
+
+  double FrameWorkSeconds() const {
+    return hosted_ ? frame_work_seconds_ : -1.0;
+  }
+
+  double FrameIterationSeconds() const {
+    return hosted_ ? frame_iteration_seconds_ : -1.0;
+  }
+
+  virtual bool PrepareSimulation(rhi::ICommandContext *context) {
+    return true;
+  }
+
+  // Prepare rendering data after simulation (mipmaps, contrast, previews).
   virtual bool PrepareScene(rhi::ICommandContext *context) {
     return true;
   }
@@ -153,6 +187,8 @@ class Application {
   glm::vec4 clear_color_{0.0f, 0.0f, 0.0f, 1.0f};
 
  private:
+  double frame_work_seconds_{}, frame_iteration_seconds_{};
+
   struct FrameTarget {
     rhi::ObjPtr<rhi::IImage> color_image;
     rhi::ObjPtr<rhi::IBuffer> instance_buffer;
@@ -206,7 +242,7 @@ class Application {
   rhi::ObjPtr<rhi::IDevice> device_;
   rhi::ObjPtr<rhi::IQueue> queue_;
   rhi::ObjPtr<rhi::IWindow> window_;
-  rhi::ObjPtr<rhi::IBuffer> cell_storage_, cell_mipmaps_;
+  rhi::ObjPtr<rhi::IBuffer> cell_storage_, cell_mipmaps_, cell_temporal_;
   rhi::ObjPtr<rhi::ICommandContext> upload_context_;
   std::array<rhi::ObjPtr<rhi::ISubmissionToken>, 2> submissions_;
   size_t submission_index_{};

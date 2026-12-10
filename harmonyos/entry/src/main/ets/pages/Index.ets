@@ -1,3 +1,4 @@
+import { AgentNetworkState, agentServiceErrorMessage } from '../agent/AgentNetwork';
 import { preferences } from '@kit.ArkData';
 import { AGENT_PROVIDERS, AgentKeyStore, agentModels } from '../agent/AgentProvider';
 import { AgentResearch, ResearchResult, ResearchValue } from '../agent/AgentResearch';
@@ -5,11 +6,16 @@ import { util } from '@kit.ArkTS';
 import { LifeAgent, AgentArgs, AgentLine, AgentActivity } from '../agent/LifeAgent';
 import { common } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
+import { sensor } from '@kit.SensorServiceKit';
+import settings from '@ohos.settings';
 import { fileIo as fs, picker } from '@kit.CoreFileKit';
 import native from 'libgameoflife.so';
+import { deviceInfo } from '@kit.BasicServicesKit';
 import { HostedPrivacy } from '../privacy/HostedPrivacy';
 
 interface AgentDiagnosticConfig { provider: string; key: string; model: string; }
+interface StoreAgentText { provider: string; model: string; prompt: string; reply: string; progress: string; }
+interface StoreAgentScene { id: string; elapsedSeconds: number; rle: string; zh: StoreAgentText; en: StoreAgentText; }
 interface NativeTemplateResult { ok: boolean; error?: string; }
 interface PatternFile { name: string; modified: number; }
 // A named pattern from the built-in Life Lexicon library (game/patterns/library.json).
@@ -76,7 +82,10 @@ function patternCells(pattern: BuiltinPattern): string {
   return `!Name: ${pattern.name}\n!Life Lexicon (Stephen A. Silver et al.), adapted under CC BY-SA 3.0: https://creativecommons.org/licenses/by-sa/3.0/\n${lines.join('\n')}\n`;
 }
 interface NativeCommand {
+  tablet?: boolean;
   diagnostic?: boolean;
+  captureCellPixels?: number;
+  frames?: number;
   payload?: string;
   type: string; value?: number | boolean; axis?: number; path?: string; angle?: number; kind?: number;
   x?: number; y?: number; right?: number; request?: number;
@@ -147,6 +156,55 @@ class FileOperationError extends Error {
 struct Index {
   @StorageLink('agentForeground') @Watch('agentVisibilityChanged') private agentForeground: boolean = true;
   private agentSmokeStarted: boolean = false;
+  @State private agentStoreScene: boolean = false;
+  private storeSceneRle: string = '';
+  private storeSceneStarted: boolean = false;
+  @StorageLink('portraitLocked') @Watch('updateIconTracking') private portraitLocked: boolean = true;
+  private gravityTracking: boolean = false;
+  private gravityIconAngle: number = 0;
+  private rotationSettingsObserved: boolean = false;
+  private systemAutoRotation: boolean = false;
+  private rotationSettingChanged = (): void => { this.updateIconTracking(); };
+  private gravityChanged = (value: sensor.GravityResponse): void => {
+    if (!this.gravityTracking || !this.portraitLocked || !this.agentForeground || !this.systemAutoRotation) return;
+    // Ignore a nearly flat phone and keep its last useful icon direction.
+    if (Math.hypot(value.x, value.y) < 4) return;
+    const angle = Math.round(Math.atan2(value.x, value.y) / (Math.PI / 2)) * (Math.PI / 2);
+    if (Math.abs(angle - this.gravityIconAngle) < 0.01) return;
+    this.gravityIconAngle = angle;
+    this.send({ type: 'icons', angle });
+  };
+  private updateIconTracking(): void {
+    const active = this.pageAlive && this.opened && this.privacyAgreed && this.agentForeground && this.portraitLocked;
+    const key = settings.general.ACCELEROMETER_ROTATION_STATUS;
+    const domain = settings.domainName.DEVICE_SHARED;
+    try {
+      if (active) {
+        if (!this.rotationSettingsObserved) {
+          this.rotationSettingsObserved = settings.registerKeyObserver(this.context(), key, domain,
+            this.rotationSettingChanged);
+        }
+        this.systemAutoRotation = settings.getValueSync(this.context(), key, '0', domain) === '1';
+      } else {
+        if (this.rotationSettingsObserved) {
+          settings.unregisterKeyObserver(this.context(), key, domain);
+          this.rotationSettingsObserved = false;
+        }
+        this.systemAutoRotation = false;
+      }
+    } catch (_) { this.systemAutoRotation = false; }
+    const enabled = active && this.systemAutoRotation;
+    if (!this.portraitLocked) {
+      this.gravityIconAngle = 0;
+      this.send({ type: 'icons', angle: 0 });
+    }
+    if (enabled === this.gravityTracking) return;
+    try {
+      if (enabled) sensor.on(sensor.SensorId.GRAVITY, this.gravityChanged, { interval: 200000000 });
+      else sensor.off(sensor.SensorId.GRAVITY, this.gravityChanged);
+      this.gravityTracking = enabled;
+    } catch (_) { this.gravityTracking = false; }
+  }
   private agentTraceCount: number = -1;
   private researchTestStarted: boolean = false;
   private agentKeyImported: boolean = false;
@@ -178,6 +236,9 @@ struct Index {
   @State private agentModel: string = '';
   @State private agentKeyInput: string = '';
   @State private agentConfigurationError: string = '';
+  @State private agentConfigurationBusy: boolean = false;
+  @State private agentKeyMutationBusy: boolean = false;
+  @State private agentRegionUnavailable: boolean = false;
   private agentConfigurationEpoch: number = 0;
   @State private agentConsent: boolean = false;
   @State private agentLines: AgentLine[] = [];
@@ -241,6 +302,7 @@ struct Index {
     this.pageAlive = true;
     this.agent.zh = this.context().config.language?.startsWith('zh') ?? true;
     this.agent.changed = () => {
+      this.agentRegionUnavailable = this.agent.provider === 'openai' && AgentNetworkState.openAIUnavailable;
       if (this.agentSmokeStarted && (this.agent.trace.length !== this.agentTraceCount || !this.agent.busy)) {
         this.agentTraceCount = this.agent.trace.length;
         const proof = JSON.stringify({ model: this.agent.model, busy: this.agent.busy, tools: this.agent.trace, messages: this.agent.lines });
@@ -377,16 +439,22 @@ struct Index {
     if (startup.length > 0) this.alert(this.text('game_error'), startup);
     this.lastConfirmationRevision = 0;
     this.trackSafeArea();
+    // Privacy agreement callbacks can run in the SDK window scope. Bind both
+    // polling callbacks to this page so the first layout update targets its UI.
+    const ui = this.getUIContext();
     // Read only five cached layout scalars at display cadence. Keep business JSON at 4 Hz.
-    this.canvasLayoutTimer = setInterval(() => {
-      if (!this.agentForeground) return;
+    this.canvasLayoutTimer = setInterval(() => ui.runScopedTask(() => {
+      // Privacy UI can obscure the ability during startup. Keep the cached
+      // canvas bounds in sync independently of its foreground notification:
+      // default full-screen bounds would put the capsule over the controls.
+      // stopGame/aboutToDisappear dispose this timer with the page.
       const layout = native.canvasLayout();
       this.agentCanvasX = layout[0]; this.agentCanvasY = layout[1];
       this.agentCanvasWidth = layout[2]; this.agentCanvasHeight = layout[3];
       // Native opacity is already animated; do not restart a second animation.
       this.agentRulerInset = layout[4];
-    }, 16);
-    this.timer = setInterval(() => {
+    }), 16);
+    this.timer = setInterval(() => ui.runScopedTask(() => {
       const value = JSON.parse(native.status()) as NativeStatus;
       if (value.ready === undefined) return;
       this.stats = value;
@@ -403,6 +471,15 @@ struct Index {
         });
       }
       const smoke = AppStorage.get<string>('agentSmoke') ?? '';
+      if (value.ready && this.opened && this.agentStoreScene && this.storeSceneRle.length > 0 && !this.storeSceneStarted) {
+        this.storeSceneStarted = true;
+        this.agentNative({action:'preview', rle:this.storeSceneRle}).then((result: string) => {
+          this.agentVisible = true;
+          const proof = fs.openSync(this.context().filesDir+'/StoreScene.json', fs.OpenMode.CREATE | fs.OpenMode.READ_WRITE | fs.OpenMode.TRUNC);
+          fs.writeSync(proof.fd, JSON.stringify({fixture:true, networkRequests:0, provider:this.agent.provider, model:this.agent.model,
+            language:this.agent.zh ? 'zh' : 'en', previewResult:result})); fs.closeSync(proof);
+        });
+      }
       if (value.ready && this.opened && smoke.length > 0 && !this.agentSmokeStarted && this.agentKeyImported && this.agentModel.length > 0 && this.research.ready) {
         this.agentSmokeStarted = true; this.agentVisible = true; this.agentConsent = true;
         this.agentInput = smoke; this.agentSend();
@@ -438,7 +515,7 @@ struct Index {
         this.fileAction(value.fileRequest);
       }
       this.showNativeError(value.error);
-    }, 250);
+    }), 250);
   }
   aboutToDisappear(): void {
     this.agent.cancel();
@@ -481,7 +558,8 @@ struct Index {
     const bottom = Math.max(indicator.bottomRect.height > 0 ? rect.height - indicator.bottomRect.top : 0,
       cutout.bottomRect.height > 0 ? rect.height - cutout.bottomRect.top : 0);
     // vp follows the current display density, unlike a percentage of the canvas.
-    this.send({ type: 'layout', value: ui.vp2px(40),
+    this.send({ type: 'layout', tablet: deviceInfo.deviceType === 'tablet', value: ui.vp2px(40),
+      captureCellPixels: AppStorage.get<number>('captureCellPixels') ?? 0,
       x: rectEnd(cutout.leftRect.left, cutout.leftRect.width) / Math.max(1, rect.width),
       y: rectEnd(cutout.topRect.top, cutout.topRect.height) / Math.max(1, rect.height),
       right: cutout.rightRect.width > 0 ? (rect.width - cutout.rightRect.left) / Math.max(1, rect.width) : 0 });
@@ -540,11 +618,12 @@ struct Index {
     if (diagnostic) this.win?.setWindowKeepScreenOn(true);
     this.send({ type: 'open', value: diagnostic || (AppStorage.get<string>('capturePattern') ?? '').length > 0, diagnostic });
     this.updateSafeArea();
-    this.send({ type: 'icons', angle: 0 });
+    this.send({ type: 'icons', angle: this.portraitLocked ? this.gravityIconAngle : 0 });
+    this.updateIconTracking();
   }
   private leave(): void {
     this.send({ type: 'stop' });
-    this.opened = false; this.sizeAxis = 0; this.sizeVisible = false; this.shownError = '';
+    this.opened = false; this.updateIconTracking(); this.sizeAxis = 0; this.sizeVisible = false; this.shownError = '';
   }
   private applySize(value: number): void {
     this.sizeValue = Math.max(2, Math.min(256, Math.round(value)));
@@ -634,7 +713,8 @@ struct Index {
       const requestedName = AppStorage.get<string>('capturePattern') ?? '';
       // Cloud shell inputs can reject quoted names; keep explicit space-free aliases.
       const name = requestedName === 'pi-orbital' ? 'pi orbital' :
-        requestedName === 'koks-galaxy' ? "Kok's galaxy" : requestedName;
+        requestedName === 'koks-galaxy' ? "Kok's galaxy" :
+        requestedName === 'gosper-glider-gun' ? 'Gosper glider gun' : requestedName;
       const pattern = this.loadBuiltins().find((item: BuiltinPattern) => item.name === name);
       const contrastSingle = this.context().applicationInfo.debug && requestedName === 'contrast-single';
       if (!pattern && !contrastSingle) throw new FileOperationError('invalid_pattern_file');
@@ -647,7 +727,16 @@ struct Index {
         const view: AgentArgs = { action: 'view', value: Math.max(64 / 16384, Math.min(12, zoom)), x: 0, y: 0 };
         this.send({ type: 'agent', request: ++this.agentSequence, payload: JSON.stringify(view) });
       }
+      if (AppStorage.get<boolean>('liveLightning') === true) {
+        this.send({ type: 'agent', request: ++this.agentSequence, payload: JSON.stringify({ action: 'speed', value: 3 }) });
+        this.send({ type: 'agent', request: ++this.agentSequence, payload: JSON.stringify({ action: 'play', value: 1 }) });
+      }
       const panel = AppStorage.get<string>('capturePanel') ?? '';
+      const steps = AppStorage.get<number>('captureStepsPerFrame') ?? 0;
+      const frames = AppStorage.get<number>('captureFrames') ?? 0;
+      if (this.context().applicationInfo.debug && steps > 0 && frames > 0) {
+        this.send({ type: 'captureLightning', value: steps, frames });
+      }
       if (panel === 'library' || panel === 'save') {
         this.send({ type: 'requestFile', value: panel === 'save' ? 2 : 1 });
       }
@@ -663,6 +752,13 @@ struct Index {
     return directory;
   }
   private refreshPatterns(): void {
+    // Store fixtures must not depend on or reveal the device owner's saves.
+    // Only the debug capture view is isolated; no files are changed.
+    if (this.context().applicationInfo.debug &&
+      (AppStorage.get<string>('capturePattern') ?? '').length > 0) {
+      this.patterns = [];
+      return;
+    }
     const directory = this.patternDirectory();
     this.patterns = fs.listFileSync(directory)
       .filter((file: string) => file.toLowerCase().endsWith('.cells'))
@@ -990,6 +1086,9 @@ struct Index {
         }
       }
       .cachedCount(8).scrollBar(BarState.Auto).edgeEffect(EdgeEffect.Spring).layoutWeight(1).width('100%')
+      Text(this.agent.text('投诉与反馈 · support@lazyjazz.net', 'Complaints & feedback · support@lazyjazz.net'))
+        .fontSize(14).fontColor(TINT).copyOption(CopyOptions.LocalDevice).padding(10)
+        .onClick(() => this.openSupportEmail())
       Row({ space: 24 }) {
         Text($r('app.string.privacy_title')).fontSize(14).fontColor(TINT)
           .padding(10).onClick(() => this.showPrivacy())
@@ -1022,8 +1121,28 @@ struct Index {
   private async loadAgentAssets(): Promise<void> {
     try {
       this.agent.tools = JSON.parse(await this.agentRaw('agent-tools.json')) as Object[];
-      this.agent.systemPrompt = await this.agentRaw('agent-system.txt');
+      this.agent.systemPrompt = await this.agentRaw(this.agent.zh ? 'agent-system-zh.txt' : 'agent-system-en.txt');
       this.research.engine = await this.agentRaw('hashlife/life.js') + '\n' + await this.agentRaw('hashlife/adapter.js');
+      if (this.context().applicationInfo.debug && AppStorage.get<boolean>('captureOpenAIRegion')) {
+        // Capture the real settings sheet without loading or changing saved credentials.
+        this.agentStoreScene = true; this.agentProviderIndex = 1;
+        this.agent.provider = 'openai'; this.agentVisible = true;
+        this.agentRegionUnavailable = true;
+        this.agentSettings = true;
+        return;
+      }
+      if (this.context().applicationInfo.debug && AppStorage.get<boolean>('storeAgentScene')) {
+        const scene = JSON.parse(await this.agentRaw('store-agent-scene.json')) as StoreAgentScene;
+        const text = this.agent.zh ? scene.zh : scene.en;
+        this.agentStoreScene = true; this.storeSceneRle = scene.rle;
+        this.agentProviderIndex = text.provider === 'openai' ? 1 : 0;
+        this.agent.provider = text.provider; this.agent.model = text.model;
+        this.agentModel = text.model; this.agentModels = [text.model];
+        this.agent.lines = [{role:'user',text:text.prompt},{role:'assistant',text:text.reply}];
+        this.agent.progress = text.progress; this.agent.busy = true;
+        this.agent.changed(); this.agentElapsed = scene.elapsedSeconds; this.agentVisible = true;
+        return;
+      }
       if (this.context().applicationInfo.debug) {
         const path = this.context().filesDir + '/AgentProviderTest.json';
         if (fs.accessSync(path)) {
@@ -1040,7 +1159,7 @@ struct Index {
         }
       }
       this.agentDockTop = this.agentPreferences().getSync('dockTop',false) as boolean;
-      const selected = this.agentPreferences().getSync('provider',0) as number;
+      const selected = this.agentPreferences().getSync('provider',this.agent.zh ? 0 : 1) as number;
       await this.selectAgentProvider(selected === 1 ? 1 : 0, false);
     } catch (error) { this.agentProgress = this.agent.text('研究工具初始化失败', 'Research tools failed to initialize'); console.error('Agent asset load: ' + (error as Error).message); }
   }
@@ -1048,20 +1167,35 @@ struct Index {
   private agentPreferences(): preferences.Preferences {
     return preferences.getPreferencesSync(this.context(), {name:'agent-settings'});
   }
+  private setAgentConsent(allowed: boolean, index: number = this.agentProviderIndex): void {
+    const prefs = this.agentPreferences();
+    prefs.putSync('consent.v1.'+AGENT_PROVIDERS[index].id, allowed);
+    prefs.flush();
+    if (index === this.agentProviderIndex) {
+      this.agentConsent = allowed;
+      this.agent.consent = allowed;
+      if (!allowed) this.agent.cancel();
+    }
+  }
   private async selectAgentProvider(index: number, prompt: boolean = true): Promise<void> {
-    this.agent.resetConversation(); this.agentConsent = false;
-    this.agentPreferences().putSync('provider', index); this.agentPreferences().flush();
+    if (this.agentStoreScene) return;
+    this.agent.resetConversation();
+    this.agentConsent = this.agentPreferences().getSync('consent.v1.'+AGENT_PROVIDERS[index].id, false) as boolean;
+    this.agent.consent = this.agentConsent;
+    if (prompt) { this.agentPreferences().putSync('provider', index); this.agentPreferences().flush(); }
     this.agentProviderIndex = index; this.agentModels = []; this.agentModel = ''; this.agentKey = '';
     this.agentKeyInput = ''; this.agentConfigurationError = '';
+    this.agentConfigurationBusy = true;
     const epoch = ++this.agentConfigurationEpoch;
     const provider = AGENT_PROVIDERS[index];
     this.agent.provider = provider.id; this.agent.baseURL = provider.baseURL;
+    this.agentRegionUnavailable = provider.id === 'openai' && AgentNetworkState.openAIUnavailable;
     try {
       const key = await AgentKeyStore.read(provider);
       if (epoch !== this.agentConfigurationEpoch) return;
       this.agentKey = key; this.agentKeyImported = key.length > 0;
       if (!key.length) { if (prompt) this.agentSettings = true; return; }
-      const models = await agentModels(provider, key);
+      const models = await agentModels(provider, key, this.agent.zh);
       if (epoch !== this.agentConfigurationEpoch) return;
       this.agentModels = models;
       const previous = this.agentPreferences().getSync('model.'+provider.id, '') as string;
@@ -1069,17 +1203,28 @@ struct Index {
       this.agentModel = models.includes(previous) ? previous : (preferred.find((model: string) => models.includes(model)) ?? models[models.length-1] ?? '');
       this.agent.model = this.agentModel;
       if (!models.length) this.agentConfigurationError = this.agent.text('没有可用的对话模型', 'No chat models are available');
-    } catch (_) {
-      if (epoch === this.agentConfigurationEpoch) this.agentConfigurationError = this.agent.text('无法读取密钥或获取模型，请检查密钥和网络。', 'Could not load the key or models. Check your key and connection.');
+    } catch (error) {
+      if (epoch === this.agentConfigurationEpoch) this.agentRegionUnavailable = provider.id === 'openai' && AgentNetworkState.openAIUnavailable;
+      if (epoch === this.agentConfigurationEpoch) this.agentConfigurationError = (error as Error).message === 'Secure credential storage failed'
+        ? this.agent.text('无法读取安全保存的密钥，请重试。', 'Could not read the securely stored key. Please retry.') : agentServiceErrorMessage((error as Error).message, this.agent.zh);
+    } finally {
+      if (epoch === this.agentConfigurationEpoch) this.agentConfigurationBusy = false;
     }
   }
   private async saveAgentKey(): Promise<void> {
+    if (this.agentKeyMutationBusy || !this.agentKeyInput.trim().length) return;
     const index = this.agentProviderIndex;
+    const epoch = this.agentConfigurationEpoch;
+    const key = this.agentKeyInput.trim();
+    this.agentKeyMutationBusy = true;
     try {
-      await AgentKeyStore.save(AGENT_PROVIDERS[index], this.agentKeyInput);
+      await AgentKeyStore.save(AGENT_PROVIDERS[index], key);
+      if (epoch !== this.agentConfigurationEpoch) return;
       this.agentKeyInput = '';
       await this.selectAgentProvider(index, false);
-    } catch (_) { this.agentConfigurationError = this.agent.text('无法安全保存密钥，请重试。', 'Could not securely save the key. Please retry.'); }
+    } catch (_) {
+      if (epoch === this.agentConfigurationEpoch) this.agentConfigurationError = this.agent.text('无法安全保存密钥，请重试。', 'Could not securely save the key. Please retry.');
+    } finally { this.agentKeyMutationBusy = false; }
   }
   private confirmDeleteAgentKey(): void {
     const index = this.agentProviderIndex;
@@ -1093,14 +1238,21 @@ struct Index {
     });
   }
   private async deleteAgentKey(): Promise<void> {
+    if (this.agentKeyMutationBusy) return;
     const index = this.agentProviderIndex;
+    const epoch = this.agentConfigurationEpoch;
+    this.agentKeyMutationBusy = true;
     try {
       await AgentKeyStore.remove(AGENT_PROVIDERS[index]);
-      await this.selectAgentProvider(index, false);
-    } catch (_) { this.agentConfigurationError = this.agent.text('删除密钥失败，请重试。', 'Could not delete the key. Please retry.'); }
+      this.setAgentConsent(false, index);
+      if (epoch === this.agentConfigurationEpoch) await this.selectAgentProvider(index, false);
+    } catch (_) {
+      if (epoch === this.agentConfigurationEpoch) this.agentConfigurationError = this.agent.text('删除密钥失败，请重试。', 'Could not delete the key. Please retry.');
+    } finally { this.agentKeyMutationBusy = false; }
   }
 
   private agentVisibilityChanged(): void {
+    this.updateIconTracking();
     if (!this.agentForeground) this.agent.cancel();
   }
 
@@ -1226,6 +1378,8 @@ struct Index {
   }
 
   private agentSend(): void {
+    if (this.agentStoreScene || this.agentRegionUnavailable || this.agent.busy ||
+      this.agentConfigurationBusy || this.agentKeyMutationBusy || !this.agentInput.trim() || !this.agent.systemPrompt) return;
     if (!this.agentKey.trim() || !this.agentConsent || !this.agentModel) return;
     this.agent.key = this.agentKey; this.agent.consent = this.agentConsent;
     if (this.context().applicationInfo.debug && (AppStorage.get<string>('agentSmoke') ?? '').length > 0) this.agentSmokeStarted = true;
@@ -1245,16 +1399,48 @@ struct Index {
     return Math.max(left,Math.min(left+width-this.agentBarWidth(),left+(width-this.agentBarWidth())/2+this.agentDragX));
   }
 
+  private openSupportEmail(): void {
+    this.context().startAbility({action: 'ohos.want.action.viewData', uri: 'mailto:support@lazyjazz.net'}).catch(() => {
+      this.getUIContext().showAlertDialog({
+        title: this.agent.text('应用投诉与反馈', 'App complaints and feedback'),
+        message: this.agent.text('未能打开邮件应用，请使用你的邮箱发送至 support@lazyjazz.net。请勿发送 API Key 或其他敏感信息。', 'Could not open email. Use your email service to write to support@lazyjazz.net. Do not send API keys or other sensitive information.'),
+        confirm: { value: this.agent.text('知道了', 'OK'), action: () => {} }
+      });
+    });
+  }
+
+  @Builder
+  private agentConfigurationStatus() {
+    if (this.agentConfigurationBusy || this.agentKeyMutationBusy) {
+      Row({ space: 8 }) {
+        LoadingProgress().width(18).height(18).color(TINT)
+        Text(this.agent.text('正在配置服务…', 'Configuring service…')).fontSize(12).fontColor(SECONDARY)
+      }
+    }
+    if (this.agentConfigurationError.length) {
+      Text(this.agentConfigurationError).fontSize(12).fontColor('#FFCC80')
+      Button(this.agent.text('重试连接', 'Retry connection'))
+        .backgroundColor(Color.Transparent).fontColor(TINT)
+        .enabled(!this.agentConfigurationBusy && !this.agentKeyMutationBusy)
+        .onClick(() => { this.selectAgentProvider(this.agentProviderIndex, false); })
+    }
+  }
+
   @Builder
   private agentKeySheet() {
+    Scroll() {
     Column({space:16}) {
-      Text(AGENT_PROVIDERS[this.agentProviderIndex].title + ' API Key').fontSize(20).fontColor(LABEL)
+      Text(AGENT_PROVIDERS[this.agentProviderIndex].title + (this.agentRegionUnavailable ? '' : ' API Key')).fontSize(20).fontColor(LABEL)
+      if (AGENT_PROVIDERS[this.agentProviderIndex].id === 'openai') {
+        Text(this.agent.text('中国大陆地区不支持 OpenAI API 服务。请使用 DeepSeek；OpenAI 仅适用于其支持的国家和地区。', 'OpenAI API services are not supported in mainland China. Please use DeepSeek. OpenAI is available only in its supported countries and regions.')).fontSize(14).fontColor(LABEL)
+      }
+      if (!this.agentRegionUnavailable) {
               TextInput({text: this.agentKeyInput, placeholder: 'API Key'}).type(InputType.Password)
                 .onChange((value: string) => { this.agentKeyInput = value; })
               Row({space: 8}) {
-                Button(this.agent.text('保存密钥', 'Save key')).backgroundColor(Color.Transparent).fontColor(TINT).enabled(this.agentKeyInput.trim().length > 0)
+                Button(this.agent.text('保存密钥', 'Save key')).backgroundColor(Color.Transparent).fontColor(TINT).enabled(this.agentKeyInput.trim().length > 0 && !this.agentKeyMutationBusy)
                   .onClick(() => { this.saveAgentKey(); })
-                Button(this.agent.text('删除密钥', 'Delete key')).backgroundColor(Color.Transparent).fontColor('#FF6961').enabled(this.agentKey.length > 0)
+                Button(this.agent.text('删除密钥', 'Delete key')).backgroundColor(Color.Transparent).fontColor('#FF6961').enabled(this.agentKey.length > 0 && !this.agentKeyMutationBusy)
                   .onClick(() => { this.confirmDeleteAgentKey(); })
                 Button(this.agent.text('获取密钥', 'Get a key')).backgroundColor(Color.Transparent).fontColor(TINT).onClick(() => {
                   this.context().startAbility({action: 'ohos.want.action.viewData', uri: AGENT_PROVIDERS[this.agentProviderIndex].keyURL}).catch(() => {
@@ -1264,14 +1450,46 @@ struct Index {
               }
 
       Row({space:8}) {
-        Checkbox().select(this.agentConsent).onChange((value:boolean) => { this.agentConsent=value; if (!value) this.agent.cancel(); })
+        Checkbox().select(this.agentConsent).onChange((value:boolean) => { this.setAgentConsent(value); })
         Text(this.agent.text('允许将消息与必要画布数据发送给 ', 'Allow messages and necessary canvas data to be sent to ')+AGENT_PROVIDERS[this.agentProviderIndex].title)
           .fontSize(13).fontColor(SECONDARY).layoutWeight(1)
       }
       Text(this.agent.text('密钥仅保存在此设备的安全存储中。API 使用费用由你的账户承担。', 'Your key stays in secure storage on this device. API usage is billed to your account.')).fontSize(12).fontColor(SECONDARY)
-      if (this.agentConfigurationError.length) { Text(this.agentConfigurationError).fontColor('#FFCC80') }
+      this.agentConfigurationStatus()
+      }
+      Text(this.agent.text('应用投诉与反馈', 'App complaints and feedback')).fontSize(16).fontColor(LABEL)
+      Button(this.agent.text('联系开发者', 'Contact the developer')).backgroundColor(Color.Transparent).fontColor(TINT)
+        .onClick(() => this.openSupportEmail())
+      Text('support@lazyjazz.net').fontSize(13).fontColor(SECONDARY).copyOption(CopyOptions.LocalDevice)
+      Text(this.agent.text('受理应用功能、隐私及 AI 使用中的投诉举报，核查应用侧问题；模型内容或 API 服务问题可同时联系服务商。请说明问题、发生时间和应用版本，可自愿提供脱敏截图。请勿发送 API Key 或其他敏感信息；不会自动附带对话或存档。', 'Report app, privacy or AI-related concerns to the developer for review of app-side issues. You may also contact the provider about model content or API services. Describe the issue, when it occurred and your app version; redacted screenshots are optional. Do not send API keys or other sensitive information. Conversations and saves are not attached automatically.')).fontSize(12).fontColor(SECONDARY)
+      if (AGENT_PROVIDERS[this.agentProviderIndex].id === 'deepseek') {
+        Text(this.agent.text('DeepSeek 内容投诉与反馈', 'DeepSeek content complaints and feedback')).fontSize(16).fontColor(LABEL)
+        Button(this.agent.text('邮件投诉与反馈', 'Report by email')).backgroundColor(Color.Transparent).fontColor(TINT)
+          .onClick(() => {
+            this.context().startAbility({action: 'ohos.want.action.viewData', uri: 'mailto:api-service@deepseek.com'}).catch(() => {
+              this.agentConfigurationError = this.agent.text('无法打开邮件应用，请复制下方邮箱或使用开放平台“联系我们”。', 'Could not open email. Copy the address below or use Contact us on the open platform.');
+            });
+          })
+        Text('api-service@deepseek.com').fontSize(13).fontColor(SECONDARY).copyOption(CopyOptions.LocalDevice)
+        Button(this.agent.text('开放平台 · 联系我们', 'Open platform · Contact us')).backgroundColor(Color.Transparent).fontColor(TINT)
+          .onClick(() => {
+            this.context().startAbility({action: 'ohos.want.action.viewData', uri: 'https://platform.deepseek.com/'}).catch(() => {
+              this.agentConfigurationError = this.agent.text('无法打开浏览器', 'Could not open the browser');
+            });
+          })
+        Text(this.agent.text('登录开放平台后选择“联系我们”。模型生成内容及 API 服务问题请联系 DeepSeek；应用界面、存储和工具执行问题由本应用开发者处理。不会自动发送密钥或会话内容。', 'Sign in to the open platform and choose Contact us. Contact DeepSeek about model output and API services; the app developer handles interface, storage and tool execution issues. No keys or conversation content are sent automatically.')).fontSize(12).fontColor(SECONDARY)
+      }
       Button(this.agent.text('完成', 'Done')).onClick(() => { this.agentKeyInput='';this.agentSettings=false; })
     }.padding(24).width('100%')
+    }.width('100%').height('100%').scrollBar(BarState.Auto)
+  }
+
+  private agentTranscriptHeight(): number {
+    const consentHeight = !this.agentConsent && this.agentKey.length > 0 ? 50 : 0;
+    const errorHeight = this.agentConfigurationError.length > 0 ? 110 : 0;
+    const loadingHeight = this.agentConfigurationBusy || this.agentKeyMutationBusy ? 32 : 0;
+    const available = Math.min(480, this.areaHeight - this.safeBottom - 20);
+    return Math.max(60, Math.min(230, available - 250 - consentHeight - errorHeight - loadingHeight));
   }
 
   @Builder
@@ -1285,29 +1503,38 @@ struct Index {
             }.width(40).height(40).backgroundColor(Color.Transparent).accessibilityText(this.agent.text('API 密钥设置', 'API key settings'))
               .onClick(() => { this.agentKeyInput = ''; this.agentSettings = !this.agentSettings; })
             Select([{value:'DeepSeek'}, {value:'OpenAI'}]).selected(this.agentProviderIndex)
-              .value(AGENT_PROVIDERS[this.agentProviderIndex].title).font({size:14}).width(100)
+              .value(AGENT_PROVIDERS[this.agentProviderIndex].title).font({size:14}).width(112)
+              .padding({left:4,right:4})
               .backgroundColor(Color.Transparent).fontColor(TINT)
               .onSelect((index: number) => { this.selectAgentProvider(index); })
+            if (!this.agentRegionUnavailable) {
             Select(this.agentModels.map((model: string): SelectOption => { return { value: model }; }))
               .value(this.agentModel || this.agent.text('选择模型', 'Select model')).font({size:12}).layoutWeight(1)
+              .padding({left:4,right:4})
               .backgroundColor(Color.Transparent).fontColor(TINT)
-              .enabled(this.agentKey.length > 0 && !this.agentBusy)
+              .enabled(this.agentModels.length > 0 && !this.agentBusy && !this.agentConfigurationBusy)
               .onSelect((index: number) => { this.agent.resetConversation(); this.agentModel = this.agentModels[index]; this.agent.model = this.agentModel;
                 this.agentPreferences().putSync('model.'+AGENT_PROVIDERS[this.agentProviderIndex].id,this.agentModel); this.agentPreferences().flush(); })
+            }
             Button({ type: ButtonType.Normal }) {
               SymbolGlyph($r('sys.symbol.chevron_down')).fontSize(18).fontColor([TINT])
             }.width(40).height(40).backgroundColor(Color.Transparent)
               .accessibilityText(this.agent.text('收起', 'Close')).onClick(() => { this.agentVisible = false; })
           }.width('100%')
+          Text(this.agent.text('内容由 AI 生成，请核实。', 'Content is generated by AI. Please verify.'))
+            .fontSize(13).fontColor(LABEL).width('100%')
+          if (this.agentRegionUnavailable) {
+            Text(this.agent.text('中国大陆地区不支持 OpenAI API 服务，请使用 DeepSeek。', 'OpenAI API services are not supported in mainland China. Please use DeepSeek.')).fontSize(14).fontColor(LABEL)
+          } else {
           if (!this.agentConsent && this.agentKey.length > 0) {
             Row({ space: 8 }) {
-              Checkbox().select(this.agentConsent).onChange((value: boolean) => { this.agentConsent = value; if (!value) this.agent.cancel(); })
+              Checkbox().select(this.agentConsent).onChange((value: boolean) => { this.setAgentConsent(value); })
               Text(this.agent.text('允许将消息与必要画布数据发送给 ', 'Allow messages and necessary canvas data to be sent to ') + AGENT_PROVIDERS[this.agentProviderIndex].title)
                 .fontSize(12).fontColor(SECONDARY).layoutWeight(1)
             }
           }
-          if (this.agentConfigurationError.length) { Text(this.agentConfigurationError).fontSize(12).fontColor('#FFCC80') }
-          if (!this.agentKey.length) {
+          this.agentConfigurationStatus()
+          if (!this.agentKey.length && !this.agentStoreScene) {
             Text(this.agent.text('请先提供 API Key 以使用助手。', 'Add your API key to use the assistant.')).fontColor(SECONDARY).padding(20)
             Button(this.agent.text('设置 API Key', 'Set API key')).onClick(() => { this.agentSettings=true; })
           } else {
@@ -1316,7 +1543,7 @@ struct Index {
               if (!this.agentLines.length) { Text(this.agent.text('试试：放置一艘滑翔机，运行四代。', 'Try placing a glider and advancing four generations.')).fontColor(SECONDARY) }
               ForEach(this.agentLines, (line: AgentLine, index: number) => {
                 Column({ space: 4 }) {
-                  Text(line.role === 'user' ? this.agent.text('我', 'Me') : 'Life Agent').fontSize(12).fontColor(SECONDARY)
+                  Text(line.role === 'user' ? this.agent.text('我', 'Me') : 'Life Agent (AI)').fontSize(12).fontColor(SECONDARY)
                   Text(line.text).fontSize(16).fontColor(LABEL).copyOption(CopyOptions.InApp)
                     .padding(line.role === 'user' ? 12 : 0)
                     .backgroundColor(line.role === 'user' ? '#334A90D9' : Color.Transparent).borderRadius(16)
@@ -1324,7 +1551,7 @@ struct Index {
               }, (line: AgentLine, index: number) => `${index}`)
               if (this.agentLive.length > 0) { Text(this.agentLive).fontSize(16).fontColor(LABEL).width('100%') }
             }.width('100%').alignItems(HorizontalAlign.Start)
-          }.height(this.areaHeight > 500 ? 230 : 100).width('100%')
+          }.height(this.agentTranscriptHeight()).width('100%')
             .onAppear(() => { setTimeout((): void => { this.agentScroller.scrollEdge(Edge.Bottom); }, 0); })
           }
           Row({ space: 8 }) {
@@ -1332,6 +1559,7 @@ struct Index {
               .id('agent-message-input').enabled(this.agentKey.length > 0).layoutWeight(1).onChange((value: string) => { this.agentInput = value; }).onSubmit(() => this.agentSend())
             if (this.agentBusy) { Button(this.agent.text('停止', 'Stop')).onClick(() => this.agent.cancel()) }
             else { Button(this.agent.text('发送', 'Send')).enabled(this.agentConsent && this.agentKey.trim().length > 0 && this.agentModel.length > 0 && this.agentInput.trim().length > 0).onClick(() => this.agentSend()) }
+          }
           }
         }.padding(16).width('100%').borderRadius(24).backgroundColor('#D91C1C1E').backdropBlur(24)
       } else {
@@ -1368,6 +1596,7 @@ struct Index {
           Math.max(this.agentCanvasY*this.areaHeight,Math.min((this.agentCanvasY+this.agentCanvasHeight)*this.areaHeight-54,this.agentDockY()+this.agentDragY)) })
       .bindSheet($$this.agentSettings, this.agentKeySheet(), {
         detents: [SheetSize.MEDIUM, SheetSize.LARGE], dragBar: true, backgroundColor: SHEET,
+        scrollSizeMode: ScrollSizeMode.CONTINUOUS,
         onDisappear: () => { this.agentKeyInput=''; }
       })
   }

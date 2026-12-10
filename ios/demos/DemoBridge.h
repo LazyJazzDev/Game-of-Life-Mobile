@@ -31,6 +31,8 @@ typedef void (^DemoProgress)(double frameSeconds,
 - (void)setGameCutoutInsetsLeft:(float)left top:(float)top right:(float)right;
 - (void)setGameControlOcclusions:(NSArray<NSValue *> *)regions;
 - (void)setGameControlPixelSize:(float)pixels;
+- (void)setGameCaptureCellPixels:(float)pixels;
+- (void)captureGameLightning:(int)steps frames:(int)frames completion:(void (^)(BOOL))completion;
 - (void)setGameControlExtentLimit:(float)heightFraction;
 - (void)setActive:(BOOL)active;
 - (void)agentCommand:(NSString *)json completion:(void (^)(NSString *))completion;

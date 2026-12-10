@@ -2,11 +2,13 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const ts = require('/Applications/DevEco-Studio.app/Contents/tools/hvigor/hvigor-ohos-plugin/node_modules/typescript');
+const networkAPI = {};
+vm.runInNewContext(ts.transpileModule(fs.readFileSync('harmonyos/entry/src/main/ets/agent/AgentNetwork.ets','utf8'), {compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText, {exports:networkAPI,require:()=>({http:{}})});
 const source = fs.readFileSync('harmonyos/entry/src/main/ets/agent/AgentProvider.ets','utf8');
 const output = ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText;
 let ids = [], destroyed = 0;
 const api = {};
-vm.runInNewContext(output,{exports:api,require(name) {
+vm.runInNewContext(output,{exports:api,require(name) {if(name === './AgentNetwork') return networkAPI;
   if(name !== '@kit.NetworkKit') return {};
   return {http:{RequestMethod:{GET:'GET'},createHttp:()=>({
     request:async()=>({responseCode:200,result:JSON.stringify({data:ids.map(id=>({id}))})}),

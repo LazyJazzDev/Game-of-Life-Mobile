@@ -1,0 +1,10 @@
+{
+  "iphone-medium": {"platform":"ios","name":"iPhone 18 Pro"},
+  "iphone-large": {"platform":"ios","name":"iPhone 18 Pro Max"},
+  "ipad-mini": {"platform":"ios","name":"iPad mini (A20 Pro)"},
+  "ipad-11": {"platform":"ios","name":"iPad Pro 11-inch (M5)"},
+  "ipad": {"platform":"ios","name":"iPad Pro 13-inch (M5)"},
+  "iphone-duo-outer": {"platform":"ios","name":"iPhone Duo","display":"1","other_display":"3"},
+  "iphone-duo-inner": {"platform":"ios","name":"iPhone Duo","display":"3","other_display":"1"},
+  "mate70": {"platform":"harmony","serial":"3KP0224C18007644"}
+}

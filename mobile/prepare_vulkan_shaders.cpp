@@ -64,9 +64,9 @@ int main(int argc, char **argv) {
     words += (side * side * bits + 31) / 32;
   }
   for (bool vote : {false, true})
-    for (uint32_t entry = 0; entry < 9; ++entry)
+    for (uint32_t entry = 0; entry < 10; ++entry)
       if (!compile("tiled_life.slang", TiledEntry(entry, false), SHADER_STAGE_COMPUTE, TiledLayout(false), {},
                    TiledDefines(words, 6, 14, vote, true, false, 256, 64, 64)))
         return 1;
-  std::cout << "PASS OHOS Vulkan " << (replay ? "replay" : "prepare") << " (22 shader requests)\n";
+  std::cout << "PASS OHOS Vulkan " << (replay ? "replay" : "prepare") << " (24 shader requests)\n";
 }

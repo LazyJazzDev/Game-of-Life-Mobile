@@ -1,3 +1,4 @@
+import { isAgentNetworkError, agentConnectionMessage } from './AgentNetwork';
 import { asset } from '@kit.AssetStoreKit';
 import { util } from '@kit.ArkTS';
 import { http } from '@kit.NetworkKit';
@@ -54,7 +55,7 @@ export class AgentKeyStore {
   }
 }
 interface ErrorWithCode { code: number; }
-export async function agentModels(provider: AgentProvider, key: string): Promise<string[]> {
+export async function agentModels(provider: AgentProvider, key: string, zh: boolean = true): Promise<string[]> {
   const request = http.createHttp();
   try {
     const response = await request.request(provider.baseURL + '/models', {
@@ -65,5 +66,8 @@ export async function agentModels(provider: AgentProvider, key: string): Promise
     const list = JSON.parse(response.result as string) as ModelList;
     const ids = list.data.map((entry: ModelEntry) => entry.id);
     return provider.id === 'openai' ? ['gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-5.4-mini'].filter((id: string) => ids.includes(id)) : ids.sort();
+  } catch (error) {
+    if (isAgentNetworkError(error as Error)) throw new Error(await agentConnectionMessage(provider.id, zh));
+    throw error as Error;
   } finally { request.destroy(); }
 }

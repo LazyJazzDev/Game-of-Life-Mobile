@@ -36,6 +36,7 @@ RHI_RW_BYTE_ADDRESS_BUFFER(0, 0, cells);
 RHI_RW_BYTE_ADDRESS_BUFFER(0, 1, halos);
 RHI_RW_BYTE_ADDRESS_BUFFER(0, 3, activity);
 RHI_RW_BYTE_ADDRESS_BUFFER(0, 5, mipmaps);
+RHI_RW_BYTE_ADDRESS_BUFFER(0, 6, temporal);
 #if USE_LOOKUP
 RHI_BYTE_ADDRESS_BUFFER(0, 4, lookup_table);
 #endif
@@ -112,11 +113,11 @@ void FinishTile(uint tile, uint lane, uint changed) {
     return;
 #if USE_SPARSE
   if ((batch.flags & 4) != 0) {
-    halos.Store((tile * HALO_WORDS + lane) * 4, 0);
+    halos.Store((tile * HALO_WORDS + lane) * 4, 0u);
     if (lane == 0) {
-      halos.Store((tile * HALO_WORDS + HALO_WORDS - 1) * 4, 0);
-      activity.Store(tile * 12, 0);
-      activity.Store(tile * 12 + 4, 0);
+      halos.Store((tile * HALO_WORDS + HALO_WORDS - 1) * 4, 0u);
+      activity.Store(tile * 12, 0u);
+      activity.Store(tile * 12 + 4, 0u);
     }
     return;
   }
@@ -126,7 +127,7 @@ void FinishTile(uint tile, uint lane, uint changed) {
 #if USE_SPARSE
     uint active = 0;
     if ((batch.flags & 2) != 0) {
-      activity.Store(tile * 12, 0);
+      activity.Store(tile * 12, 0u);
       active = 1;
     } else {
       for (int dy = -1; dy <= 1; ++dy)
@@ -629,4 +630,19 @@ void ReduceViewPeak(uint lane) {
   mipmaps.Store(offset + 8, asuint(state.y));
   mipmaps.Store(offset + 12, asuint(state.z));
   mipmaps.Store(offset + 16, asuint(target));
+}
+
+// Sample every completed generation, including unchanged/sleeping tiles.
+[numthreads(256, 1, 1)] void TemporalAccumulate(uint3 thread : SV_DispatchThreadID) {
+  // Match the scalar view used by Load/Store below (no aliased descriptors).
+  uint4 region = uint4(temporal.Load(0), temporal.Load(4), temporal.Load(8), temporal.Load(12));
+  uint index = thread.x;
+  if (index >= region.z * region.w) return;
+  uint2 cell = region.xy + uint2(index % region.z, index / region.z);
+  uint page = (cell.y / 256) * STORAGE_TILES_AXIS + cell.x / 256;
+  uint address = (page * 2048 + (cell.y & 255) * 8 + (cell.x & 255) / 32) * 4;
+  uint alive = (cells.Load(address) >> (cell.x & 31)) & 1;
+  uint count = batch.pad0 == 1 ? 0 : temporal.Load(32 + index * 4);
+  temporal.Store(32 + index * 4, count + alive);
+  if (index == 0) temporal.Store(16, batch.pad0);
 }

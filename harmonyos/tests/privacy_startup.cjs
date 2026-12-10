@@ -18,14 +18,42 @@ const output = ts.transpileModule(`class Harness {
 const exportsObject = {};
 vm.runInNewContext(output, {exports: exportsObject});
 (async () => {
- let agreed = false, requests = 0, resolve;
+ let agreed = false, requests = 0;
  const h = new exportsObject.Harness();
- h.privacy = { isAgreed: () => agreed, request: () => { requests++; return new Promise(r => { resolve = r; }); }};
+ h.privacy = { isAgreed: () => agreed, request: async () => { requests++; } };
  h.checkPrivacy(); h.checkPrivacy();
- assert.equal(requests, 1, 'startup opens consent automatically without duplicate foreground prompts');
- agreed = true; resolve(); await new Promise(r => setImmediate(r));
+ assert.equal(requests, 1, 'first unsigned startup requests once despite repeated events');
+ assert.equal(h.starts, 0, 'no business initialization before authoritative consent');
+ agreed = true; h.checkPrivacy();
  assert.equal(h.starts, 1); assert.equal(h.exits, 0);
  h.checkPrivacy(); assert.equal(requests, 1); assert.equal(h.starts, 1);
+ await new Promise(r => setImmediate(r));
+ agreed = false; h.checkPrivacy();
+ assert.equal(h.privacyAgreed, false, 'revocation must stop the game');
+ const fresh = new exportsObject.Harness();
+ let metadataReady = false, freshRequests = 0;
+ fresh.privacy = {
+   isAgreed: () => { if (!metadataReady) throw Error('metadata unavailable'); return true; },
+   request: async () => { freshRequests++; }
+ };
+ fresh.checkPrivacy();
+ assert.equal(freshRequests, 0); assert.equal(fresh.starts, 0);
+ metadataReady = true; fresh.checkPrivacy();
+ assert.equal(fresh.starts, 1, 'a later authoritative event recovers without restart');
+ assert.equal(fresh.privacyError, '');
+ const unavailable = new exportsObject.Harness();
+ let unavailableRequests = 0;
+ unavailable.privacy = {
+   isAgreed: () => { throw Error('metadata unavailable'); },
+   request: async () => { unavailableRequests++; }
+ };
+ unavailable.checkPrivacy(); await new Promise(r => setImmediate(r));
+ unavailable.checkPrivacy();
+ assert.equal(unavailableRequests, 0, 'failed metadata reads must not launch unsolicited consent requests');
+ await unavailable.requestPrivacy();
+ assert.equal(unavailableRequests, 1, 'explicit retry invokes the system once');
+ assert.equal(unavailable.starts, 0); assert.equal(unavailable.exits, 0);
+ assert.equal(unavailable.privacyError, 'privacy_unavailable');
  const declined = new exportsObject.Harness();
  declined.privacy = {isAgreed: () => false, request: async () => {}};
  await declined.requestPrivacy(); assert.equal(declined.exits, 1); assert.equal(declined.starts, 0);
@@ -35,5 +63,5 @@ vm.runInNewContext(output, {exports: exportsObject});
  const gone = new exportsObject.Harness();
  gone.privacy = {isAgreed: () => true, request: async () => {gone.pageAlive = false;}};
  await gone.requestPrivacy(); assert.equal(gone.starts, 0); assert.equal(gone.exits, 0);
- console.log('Automatic privacy startup: accept, decline, duplicate events, service failure and late completion passed.');
+ console.log('One-shot automatic privacy startup: authoritative consent, revocation, duplicate events, metadata recovery and manual retry passed.');
 })().catch(e => {console.error(e); process.exitCode = 1;});

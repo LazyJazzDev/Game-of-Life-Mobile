@@ -45,6 +45,9 @@ bool TiledLife::Initialize(IDevice *device,
     return false;
   if (method != UpdateMethod::BitPlanes && method != UpdateMethod::Lookup2x2)
     return false;
+  device_ = ObjPtr<IDevice>::Retain(device);
+  temporal_ = device->CreateBuffer({32});
+  temporal_cells_ = temporal_samples_ = 0;
   lookup_.Release();
   lookup_uploaded_ = false;
   last_periodic_ = true;
@@ -98,7 +101,7 @@ bool TiledLife::Initialize(IDevice *device,
       grassland::LogError("Bind tiled resource {} failed", i);
       return false;
     }
-  if (!bindings_->BindResource(5, mipmaps_.Get()))
+  if (!temporal_ || !bindings_->BindResource(6, temporal_.Get()) || !bindings_->BindResource(5, mipmaps_.Get()))
     return false;
   for (uint32_t i = 0; i < programs_.size(); ++i) {
     ObjPtr<IShader> shader = device->CreateShaderFromSource(
@@ -167,6 +170,22 @@ bool TiledLife::Upload(ICommandContext *commands, const std::vector<uint32_t> &p
          Dispatch(commands, 1, compute_count_);
 }
 
+bool TiledLife::BeginTemporalFrame(ICommandContext *commands, glm::uvec4 region) {
+  const uint32_t side = uint32_t(std::sqrt(tile_count_)) * kTileSize;
+  if (!commands || region.x > side || region.y > side || region.z > side - region.x || region.w > side - region.y)
+    return false;
+  temporal_cells_ = region.z * region.w;
+  temporal_samples_ = 0;
+  const uint64_t bytes = 32 + uint64_t(temporal_cells_) * 4;
+  if (temporal_->GetDesc().size < bytes) {
+    temporal_ = device_->CreateBuffer({bytes});
+    if (!temporal_ || !bindings_->BindResource(6, temporal_.Get()))
+      return false;
+  }
+  const std::array<uint32_t, 8> header{region.x, region.y, region.z, region.w, 0, 0, 0, 0};
+  return commands->CmdUploadBuffer(temporal_.Get(), 0, header.data(), sizeof(header));
+}
+
 bool TiledLife::Step(ICommandContext *commands, bool periodic) {
   if (!commands)
     return false;
@@ -180,8 +199,14 @@ bool TiledLife::Step(ICommandContext *commands, bool periodic) {
   last_periodic_ = periodic;
   // The RHI storage dependency makes all main writes visible before pulling
   // the new borders into each tile's input halo. No CPU wait or global interior scratch buffer is needed.
-  return commands && commands->CmdUploadBuffer(batch_.Get(), 0, batch.data(), sizeof(batch)) &&
-         Dispatch(commands, 0, compute_count_) && Dispatch(commands, 1, compute_count_);
+  if (!commands->CmdUploadBuffer(batch_.Get(), 0, batch.data(), sizeof(batch)) ||
+      !Dispatch(commands, 0, compute_count_) || !Dispatch(commands, 1, compute_count_))
+    return false;
+  if (!temporal_cells_)
+    return true;
+  ++temporal_samples_;
+  return commands->CmdUploadBuffer(batch_.Get(), 20, &temporal_samples_, sizeof(temporal_samples_)) &&
+         Dispatch(commands, 9, (temporal_cells_ + 255) / 256);
 }
 
 bool TiledLife::Toggle(ICommandContext *commands, uint32_t x, uint32_t y) {

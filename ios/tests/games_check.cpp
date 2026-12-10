@@ -97,18 +97,96 @@ int main(int argc, char **argv) {
     Check(ruler.Opacity(13) > 0.999f && ruler.Opacity(13.175) > 0.49f && ruler.Opacity(13.175) < 0.51f &&
               ruler.Opacity(13.35) == 0,
           "Ruler did not hold two seconds after the last zoom and fade out");
+    for (int speed = 0; speed < 3; ++speed) {
+      for (int fps : {30, 60, 120}) {
+        SimulationClock rate;
+        int total = 0;
+        for (int frame = 0; frame < fps * 5; ++frame)
+          rate.Advance(1.0 / fps, true, speed, [&] { ++total; });
+        Check(total == int(SimulationClock::Hertz(speed) * 5), "Iteration rate depends on display FPS");
+      }
+    }
+    for (int base : {2, 4, 8, 16, 32, 64}) {
+      Check(SimulationClock::JitteredSteps(base, 0) == (base == 2 ? 3 : base - 1) &&
+                SimulationClock::JitteredSteps(base, 1) == base && SimulationClock::JitteredSteps(base, 2) == base &&
+                SimulationClock::JitteredSteps(base, 3) == (base == 64 ? 63 : base + 1),
+            "Lightning probability buckets or hard limits changed");
+    }
+    {
+      SimulationClock randomClock(42);
+      int histogram[3]{};
+      randomClock.Advance(0, true, SimulationClock::kLightning, [] {}, .019);
+      for (int i = 0; i < 100000; ++i) {
+        int count = 0;
+        randomClock.Advance(0, true, SimulationClock::kLightning, [&] { ++count; }, .025);
+        Check(count >= 3 && count <= 5, "Jitter accumulated into the base batch");
+        ++histogram[count - 3];
+      }
+      Check(std::abs(histogram[0] - 25000) < 1000 && std::abs(histogram[1] - 50000) < 1000 &&
+                std::abs(histogram[2] - 25000) < 1000,
+            "Lightning jitter distribution changed");
+    }
+    for (double limit : {128.0, 256.0}) {
+      Check(SimulationClock::TemporalViewport(limit * 4, 4, limit) &&
+                SimulationClock::TemporalViewport((limit - .001) * 4, 4, limit) &&
+                !SimulationClock::TemporalViewport((limit + .001) * 4, 4, limit),
+            "Temporal viewport threshold must be inclusive and measured in cells");
+    }
+    Check(!SimulationClock::TemporalViewport(800, 4, 128) && SimulationClock::TemporalViewport(800, 4, 256),
+          "Tablet threshold is not 256 cells");
+    {
+      SimulationClock hybrid(42);
+      for (int frame = 0; frame < 100; ++frame) {
+        int count = 0;
+        const bool interpolate = frame % 2 == 0;
+        hybrid.Advance(0, true, SimulationClock::kLightning, [&] { ++count; }, .025, .001, !interpolate);
+        Check(interpolate ? count == 2 : count >= 2 && count <= 3,
+              "Switching to temporal display must disable jitter without changing the base");
+      }
+    }
     SimulationClock clock;
     int steps = 0;
     clock.Advance(.2, true, 0, [&] { ++steps; });
-    Check(std::abs(clock.NextStepDelay(0) - .3) < 1e-6, "Slow Life wake deadline drifted");
-    clock.Advance(.3, true, 0, [&] { ++steps; });
-    Check(steps == 1 && clock.NextStepDelay(0) == .5, "Timed Life wake missed a generation");
+    Check(std::abs(clock.NextStepDelay(0) - .05) < 1e-6, "Slow Life wake deadline drifted");
+    clock.Advance(.05, true, 0, [&] { ++steps; });
+    Check(steps == 1 && clock.NextStepDelay(0) == .25, "Timed Life wake missed a generation");
     clock.Advance(10, true, SimulationClock::kLightning, [&] { ++steps; });
     const double lightning_delay = clock.NextStepDelay(SimulationClock::kLightning);
-    Check(steps == 2 && lightning_delay == 0, "Lightning mode must request immediate work");
+    Check((steps == 3 || steps == 4) && lightning_delay == 0, "Lightning mode must request immediate work");
     for (int i = 0; i < 60; ++i)
-      clock.Advance(1.0 / 60.0, true, SimulationClock::kLightning, [&] { ++steps; });
+      clock.Advance(1.0 / 120.0, true, SimulationClock::kLightning, [&] { ++steps; });
     Check(steps > 60, "Lightning remains capped at one generation per display frame");
+    {
+      SimulationClock boundary;
+      auto batch = [&](double elapsed) {
+        int count = 0;
+        boundary.Advance(elapsed, true, SimulationClock::kLightning, [&] { ++count; });
+        Check(count >= 2 && count <= 64 && std::abs(count - boundary.LightningBaseBatch()) <= 1,
+              "Jitter escaped batch bounds");
+        return boundary.LightningBaseBatch();
+      };
+      Check(batch(.040) == 2 && batch(.019999) == 4 && batch(.020) == 4 && batch(1.0 / 30.0) == 4 &&
+                batch(.033334) == 2 && batch(.100) == 2,
+            "Lightning doubling/halving thresholds or minimum changed");
+      Check(batch(.001) == 4 && batch(.001) == 8 && batch(.001) == 16 && batch(.001) == 32 && batch(.001) == 64 &&
+                batch(.001) == 64,
+            "Lightning must use powers of two capped at 64");
+      Check(batch(.040) == 32 && batch(.040) == 16 && batch(.040) == 8, "Lightning overload must halve the batch");
+      boundary.Advance(0, false, SimulationClock::kLightning, [] {});
+      Check(batch(.025) == 2, "Pausing must reset lightning to two steps");
+    }
+    {
+      SimulationClock paced;
+      auto batch = [&](double elapsed, double work, double iteration) {
+        int count = 0;
+        paced.Advance(elapsed, true, SimulationClock::kLightning, [&] { ++count; }, work, iteration);
+        return paced.LightningBaseBatch();
+      };
+      Check(batch(.1, .019, .001) == 4, "Presentation wait contaminated lightning feedback");
+      Check(batch(.1, .025, .001) == 4, "Iteration-only cost incorrectly triggered acceleration");
+      Check(batch(.016, .034, .001) == 2, "Rendering cost was excluded from overload feedback");
+      Check(batch(.1, .019, .018) == 4, "Old projected iteration guard blocked acceleration");
+    }
     {
       DemoSession game(argv[1]);
       game.Resize(640, 800);
@@ -474,6 +552,49 @@ int main(int argc, char **argv) {
             "Landscape corner cutout did not move its action vertically");
       Check(same_pixel(before, after, 800, 40, 40), "Landscape cutout shifted the opposite rail");
       std::cout << "PASS local camera avoidance preserves the board and opposite controls\n";
+    }
+    {
+      DemoSession game(argv[1]);
+      game.Resize(640, 800);
+      game.Game()->SetControlPixelSize(40);
+      auto command = [&](const char *json) {
+        Check(game.AgentCommand(json).find("\"ok\":true") != std::string::npos, "Lightning setup command failed");
+      };
+      command(R"({"action":"reset"})");
+      game.Game()->CompleteConfirmation(true);
+      game.Render();
+      command(R"({"action":"edit","cells":[[-1,0,1],[0,0,1],[1,0,1],[5,5,1],[6,5,1],[5,6,1],[6,6,1]]})");
+      command(R"({"action":"view","value":2,"x":0,"y":0})");
+      Settle(game);
+      const auto horizontal = Pixels(game);
+      command(R"({"action":"step","value":1})");
+      Settle(game);
+      const auto vertical = Pixels(game);
+      command(R"({"action":"speed","value":3})");
+      command(R"({"action":"play","value":1})");
+      game.Game()->ResetClock();
+      game.Render();  // Zoomed-in mode uses an even, unperturbed batch.
+      auto pixels = Pixels(game);
+      auto bounds = game.Game()->CanvasBounds();
+      const float pitch = 40.0f * 9.0f * 0.95f / 64.0f * 2.0f;
+      // Compare every pixel in the oscillator neighborhood, including rounded
+      // corners, bevel gradients and gaps, with the two original themed phases.
+      for (int y = -20; y <= 20; ++y) {
+        for (int x = -20; x <= 20; ++x) {
+          int px = int((bounds.x + bounds.z * .5f) * 640 + pitch * .5f) + x;
+          int py = int((bounds.y + bounds.w * .5f) * 800 + pitch * .5f) + y;
+          size_t offset = (py * 640 + px) * 4;
+          for (int channel = 0; channel < 3; ++channel) {
+            const float expected = (horizontal[offset + channel] + vertical[offset + channel]) * .5f;
+            Check(std::abs(pixels[offset + channel] - expected) <= 2,
+                  "Temporal display must blend the original two themed phases");
+          }
+        }
+      }
+      command(R"({"action":"play","value":0})");
+      game.Render();
+
+      std::cout << "PASS zoomed-in temporal display retains original theme and phase interpolation\n";
     }
     {
       // Foldable surfaces change size without changing their pixel density.

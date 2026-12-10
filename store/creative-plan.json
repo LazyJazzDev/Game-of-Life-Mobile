@@ -1,0 +1,194 @@
+{
+  "version": "1.0.4",
+  "review_submission": "WAIT_FOR_USER_CONFIRMATION",
+  "harmony_capture_source": "Local Mate70 physical device only; cloud foldable and tablet for compatibility validation",
+  "creative_header_and_search": {
+    "header": "preserve existing",
+    "search": {
+      "script": "store/compose_search_otca.py",
+      "grid": [
+        4,
+        4
+      ],
+      "glider_location": "lower-left",
+      "direction": "upper-right",
+      "title": "AI",
+      "subtitle": "vast canvas and smooth evolution",
+      "background": "dark, seeded sparse structures",
+      "main_pattern": "bright real OTCA RLE",
+      "footer": {
+        "zh-Hans": "现支持接入 AI 服务",
+        "en": "Now supports AI services",
+        "color": "#53BFFF"
+      }
+    }
+  },
+  "scenes": [
+    {
+      "id": "discover",
+      "zh": [
+        "简单规则，生生不息",
+        "看对称图案在方格间循环变化"
+      ],
+      "en": [
+        "Simple rules. Endless discovery.",
+        "Watch a balanced pattern come to life."
+      ],
+      "pattern": "pulsar",
+      "zh_landscape_title": "简单规则，\n生生不息"
+    },
+    {
+      "id": "canvas",
+      "zh": [
+        "小小方格，广阔天地",
+        "在 16384 × 16384 的画布上自由探索"
+      ],
+      "en": [
+        "Small cells. A vast canvas.",
+        "Explore a 16,384 × 16,384 world."
+      ],
+      "pattern": "pi orbital",
+      "zh_landscape_title": "小小方格，\n广阔天地"
+    },
+    {
+      "id": "library",
+      "zh": [
+        "736 种图案，灵感即刻开启",
+        "浏览分类、搜索图案，一键载入"
+      ],
+      "en": [
+        "736 starting points",
+        "Browse, search and load a pattern."
+      ],
+      "view": "library",
+      "zh_landscape_title": "736 种图案\n灵感即刻开启"
+    },
+    {
+      "id": "control",
+      "zh": [
+        "变化快慢，由你掌控",
+        "暂停观察、调整速度，细看每一次变化"
+      ],
+      "en": [
+        "Set your own pace",
+        "Pause, change speed and follow each transformation."
+      ],
+      "pattern": "Kok's galaxy",
+      "zh_landscape_title": "变化快慢，\n由你掌控"
+    },
+    {
+      "id": "save",
+      "zh": [
+        "把探索留到下一次",
+        "完整画布，稀疏压缩保存"
+      ],
+      "en": [
+        "Keep your discoveries",
+        "Sparse, compressed saves for your whole world."
+      ],
+      "view": "save or my patterns",
+      "zh_landscape_title": "把探索\n留到下一次"
+    },
+    {
+      "id": "ai",
+      "zh": [
+        "让 AI 陪你探索生命游戏",
+        "用自己的 API Key，让 Agent 操作、验证与解释"
+      ],
+      "en": [
+        "Explore with an AI companion",
+        "Bring your API key. Ask the Agent to act, verify and explain."
+      ],
+      "fixture": "ai-glider"
+    },
+    {
+      "id": "lightning",
+      "zh": [
+        "看见极速中的每次闪烁",
+        "每帧 8 代，定格第 30 帧的细胞存活比例"
+      ],
+      "en": [
+        "See every flicker at lightning speed",
+        "8 generations per frame. Frame 30, frozen in time."
+      ],
+      "pattern": "Gosper glider gun"
+    }
+  ],
+  "devices": {
+    "ios": [
+      "iPhone 18 Pro medium",
+      "iPhone 18 Pro Max large",
+      "iPad Pro 13",
+      "iPhone Duo genuine inner and outer captures"
+    ],
+    "harmony": [
+      "Mate70 physical device"
+    ]
+  },
+  "languages": [
+    "zh-Hans",
+    "en"
+  ],
+  "constraints": [
+    "Actual app screenshots only, localized app UI",
+    "Never substitute iPad captures for Duo",
+    "No FPS guarantees",
+    "Explain .cells import separately from compressed full-world export",
+    "Do not claim network-free privacy consent",
+    "All screenshot states must be frozen. A running-looking scene must use a dedicated fixture with fixed generation, cells, camera, running indicator, counters and elapsed time; never capture a real simulation after a timed delay."
+  ],
+  "capture_parameters": {
+    "discover": {
+      "pattern": "pulsar",
+      "zoom": 3
+    },
+    "canvas": {
+      "pattern": "pi orbital",
+      "zoom": 1
+    },
+    "library": {
+      "pattern": "pulsar",
+      "zoom": 3,
+      "panel": "library"
+    },
+    "control": {
+      "pattern": "Kok's galaxy",
+      "zoom": 4
+    },
+    "save": {
+      "pattern": "pulsar",
+      "zoom": 3,
+      "panel": "save"
+    },
+    "ai": {
+      "store_scene": "ai-glider"
+    },
+    "lightning": {
+      "pattern": "Gosper glider gun",
+      "zoom": 0.75,
+      "steps_per_frame": 8,
+      "frames": 30
+    }
+  },
+  "theme": {
+    "script": "store/compose_screenshots.py",
+    "style": "Original blue-gray gradient, centered captions, rounded capture and shadow",
+    "reason": "User explicitly requested the original compositor; do not use compose.py or compose_dark.py"
+  },
+  "save_display_names": {
+    "zh-Hans": "我的对称世界",
+    "en": "My Symmetric World"
+  },
+  "capture_state_policy": {
+    "simulation": "paused fixed built-in patterns",
+    "agent": "frozen ai-glider fixture, elapsedSeconds=8, zero network requests",
+    "future_running_scenes": "Dedicated frozen fixture required; wall-clock playback prohibited",
+    "lightning": "Gosper glider gun,8 generations per frame,30 frames,generation240; final temporal sample generations233..240; fixed camera center(20,24),zoom0.75; frozen GPU counts"
+  },
+  "canvas": {
+    "mate70": [
+      1080,
+      1920
+    ]
+  }
+}

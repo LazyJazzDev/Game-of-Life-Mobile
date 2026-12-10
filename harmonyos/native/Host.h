@@ -62,7 +62,9 @@ class Host {
   uint64_t frames_ = 0;
   // Fraction of the surface height kept clear of the system gesture area, as on iOS.
   float bottom_inset_ = 0;
+  bool tablet_device_ = false;
   float control_pixel_size_ = 0;
+  float capture_cell_pixels_ = 0;
   glm::vec3 cutout_insets_{0.0f};
   double fps_ = 0;
   double delay_ = 0;

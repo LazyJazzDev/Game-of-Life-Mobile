@@ -17,6 +17,7 @@ static const float kDicePerspectiveDistance = 0.6;
 RHI_BYTE_ADDRESS_BUFFER(0, 0, instance_infos);
 RHI_BYTE_ADDRESS_BUFFER(0, 2, cell_bits);
 RHI_BYTE_ADDRESS_BUFFER(0, 3, cell_mipmaps);
+RHI_BYTE_ADDRESS_BUFFER(0, 4, cell_temporal);
 RHI_UNIFORM(0, 1, GlobalUniformObject, global_uniform);
 
 struct VSInput {
@@ -152,6 +153,19 @@ float4 CellGridTheme(PSInput input, float sample_size, bool allow_discard = true
   int2 size = int2(input.extra.zw);
   clip(float2(cell));
   clip(float2(size - 1 - cell));
+  float duty = -1.0;
+  if (input.extra.x == 6 && (input.extra.y & (1u << 19)) != 0 && input.color.z >= 1.0) {
+    // Use one scalar uint view throughout this buffer. Mixing Load4 and Load
+    // emits aliased descriptors which crash the Maleoon pipeline compiler.
+    uint4 region = uint4(cell_temporal.Load(0), cell_temporal.Load(4),
+                         cell_temporal.Load(8), cell_temporal.Load(12));
+    uint samples = cell_temporal.Load(16);
+    int2 relative = cell - int2(region.xy);
+    if (samples > 0 && all(relative >= 0) && all(relative < int2(region.zw))) {
+      uint count = cell_temporal.Load(32 + (uint(relative.y) * region.z + uint(relative.x)) * 4);
+      duty = float(count) / float(samples);
+    }
+  }
   float3 filtered = 0.0;
   if (input.extra.x == 6 && input.color.z < 8.0) {
     float lod = clamp(log2(1.0 / input.color.z), 0.0, 14.0);
@@ -165,7 +179,7 @@ float4 CellGridTheme(PSInput input, float sample_size, bool allow_discard = true
     const uint peak_offset = 65536 * 219 + (65536 - 1) / 3;
     float gain = asfloat(cell_mipmaps.Load((peak_offset + 1 + 262144) * 4));
     float contrast = saturate(density * gain);
-    filtered = lerp(float3(0.183960325), live_tint, pow(contrast, 1.0 / 2.2));
+    filtered = lerp(float3(0.183960325), live_tint, duty >= 0.0 ? duty : pow(contrast, 1.0 / 2.2));
     if (input.color.z <= 2.0)
       return float4(lerp(float3(input.color.w), CheckerColor(filtered, grid, input.extra.y), GridFade(input)), 1.0);
   }
@@ -198,6 +212,8 @@ float4 CellGridTheme(PSInput input, float sample_size, bool allow_discard = true
   scale = 2.0 - length(local_position - float2(-1.0, -1.0)) * 0.3;
   float4 foreground_color = float4(live_tint * (scale * appearance.y), 1.0) * appearance.z;
   float3 cell_color = background_color * (1.0 - foreground_color.a) + foreground_color.rgb * foreground_color.a;
+  if (duty >= 0.0)
+    cell_color = lerp(background_color, live_tint * (scale * appearance.y), duty);
   float fade = input.extra.x == 6 ? GridFade(input) : 1.0;
   float3 shaded = lerp(float3(input.color.w), cell_color, coverage);
   if (input.extra.x == 6) {

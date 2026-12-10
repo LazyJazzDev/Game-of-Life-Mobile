@@ -87,6 +87,7 @@
   view.colorPixelFormat = MTLPixelFormatBGRA8Unorm;
   view.framebufferOnly = YES;
   view.preferredFramesPerSecond = UIScreen.mainScreen.maximumFramesPerSecond;
+  const bool tablet = UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad;
   view.delegate = self;
   // Frames are scheduled on demand (scheduleGameFrame:), not by a running display link.
   view.paused = YES;
@@ -101,6 +102,7 @@
       try {
         self->_session = std::make_unique<DemoSession>(resources.fileSystemRepresentation);
         self->_session->Game()->EnableNativeSizeControls();
+        self->_session->Game()->SetTabletDevice(tablet);
         NSURL *patterns = [[[NSFileManager defaultManager]
                                URLsForDirectory:NSDocumentDirectory
                                       inDomains:NSUserDomainMask].firstObject URLByAppendingPathComponent:@"Patterns"];
@@ -255,6 +257,33 @@
     if (self->_generation == generation && self->_session && self->_session->Game())
       self->_session->Game()->SetControlPixelSize(pixels);
   });
+}
+
+- (void)setGameCaptureCellPixels:(float)pixels {
+#if TARGET_OS_SIMULATOR
+  const uint64_t generation = _generation;
+  [self wakeGame];
+  dispatch_async(LongMarchRenderQueue(), ^{
+    if (self->_generation == generation && self->_session && self->_session->Game())
+      self->_session->Game()->SetCaptureCellPixels(pixels);
+  });
+#endif
+}
+
+- (void)captureGameLightning:(int)steps frames:(int)frames completion:(void (^)(BOOL))completion {
+#if TARGET_OS_SIMULATOR
+  const uint64_t generation = _generation;
+  dispatch_async(LongMarchRenderQueue(), ^{
+    const bool ok = self->_generation == generation && self->_session && self->_session->Game() &&
+                    self->_session->Game()->CaptureLightning(steps, frames);
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [self wakeGame];
+      completion(ok);
+    });
+  });
+#else
+  completion(NO);
+#endif
 }
 
 - (void)setGameIconRotation:(float)radians {

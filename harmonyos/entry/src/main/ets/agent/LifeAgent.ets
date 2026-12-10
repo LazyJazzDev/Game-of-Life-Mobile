@@ -1,3 +1,4 @@
+import { isAgentNetworkError, agentConnectionMessage, agentServiceErrorMessage } from './AgentNetwork';
 import { http } from '@kit.NetworkKit';
 import { util } from '@kit.ArkTS';
 
@@ -82,13 +83,16 @@ export class LifeAgent {
       }
       if (pending.size) {
         this.history = this.history.slice(0, index);
-        this.history.push({role: 'user', content: 'The previous run was interrupted during a tool batch. The original request and earlier completed work remain in this conversation. Some interrupted actions may already have taken effect; inspect current state before repeating any edits. Retained research documents remain available.'});
+        this.history.push({role: 'user', content: this.text("上一次运行在一批工具执行期间中断。原始请求和此前完成的工作仍保留在会话中。部分被中断的操作可能已经生效；重复编辑前先检查当前状态。已保留的研究文档仍然可用。",'The previous run was interrupted during a tool batch. The original request and earlier completed work remain in this conversation. Some interrupted actions may already have taken effect; inspect current state before repeating any edits. Retained research documents remain available.')});
         return;
       }
       index = next;
     }
   }
-  resetConversation(): void { this.cancel(); this.history = []; }
+  resetConversation(): void {
+    this.cancel(); this.history = []; this.lines = []; this.activities = [];
+    this.progress = ''; this.liveResponse = ''; this.changed();
+  }
   cancel(): void {
     const wasBusy = this.busy;
     this.epoch++; this.endStream?.(); this.endStream = undefined; this.cancelResearch();
@@ -273,7 +277,12 @@ export class LifeAgent {
       const code = (error as TransportError).code ?? 0;
       console.info(`Agent transport: connected=${connected}, accepted=${accepted}, elapsedMs=${Date.now()-started}, code=${code}`);
       if (epoch !== this.epoch) throw error as Error;
-      if (code > 0 || /timeout|network|connection|resolve|ssl|incomplete_stream/i.test(message)) {
+      if (isAgentNetworkError(error as Error)) {
+        if (!connected) {
+          const diagnostic = await agentConnectionMessage(this.provider, this.zh);
+          if (epoch !== this.epoch) throw error as Error;
+          throw new Error(diagnostic);
+        }
         throw new Error(accepted ? this.text('与 Agent 的连接已中断，任务记录已保留；这不表示推理失败，请重试继续。', 'The Agent connection was interrupted. Task history is retained; reasoning has not been marked as failed. Retry to continue.') :
           connected ? this.text('已连接服务，但尚未收到任务接收确认，连接随后中断。请重试。', 'Connected, but the connection ended before task acceptance was confirmed. Please retry.') :
           this.text('未能连接 Agent 服务，请检查网络后重试。', 'Could not connect to the Agent service. Check your connection and retry.'));
@@ -304,7 +313,7 @@ export class LifeAgent {
           if ((error as Error).message !== 'response_truncated') throw error as Error;
           effort = 'low'; this.liveResponse = '';
           this.finishActivity(this.text('回复过长，拆分后继续', 'Response too long; continuing with smaller steps'));
-          this.history.push({role: 'user', content: 'The previous response exceeded the output limit and no incomplete tool call was executed. Continue the original task. Break code into small reusable modules using research_write. Emit one small concrete step now.'});
+          this.history.push({role: 'user', content: this.text("上一条回复超过输出限制，未执行任何不完整的工具调用。继续原始任务，用 research_write 将代码拆为小型可复用模块；不要在每次调用中重复整个长程序。现在推进一个具体的小步骤。",'The previous response exceeded the output limit and no incomplete tool call was executed. Continue the original task. Break code into small reusable modules using research_write. Emit one small concrete step now.')});
           continue;
         }
         if (epoch !== this.epoch) return;
@@ -312,7 +321,7 @@ export class LifeAgent {
         if (message.content) { this.lines.push({role: 'assistant', text: message.content}); this.updateBrief(message.content); }
         this.changed();
         if (!message.tool_calls?.length) {
-          this.history.push({role: 'user', content: "Audit the original request against your actual successful tool results. If anything remains unimplemented or unverified, continue with the next concrete step now. Choosing an engineering approach or proceeding through smaller milestones is already authorized; do not ask me to approve ordinary research or a reduced scope. A failed search or a small collision scan does not establish impossibility. Search complete retained documents and repository indexes with research_find before claiming resources are absent. Call task_complete only when all requirements are met, or task_wait only for genuinely missing user-specific information or destructive confirmation."});
+          this.history.push({role: 'user', content: this.text("对照实际成功的工具结果检查原始请求。如果仍有未实现或未验证的内容，立即继续下一步具体工作。选择实现方法、开展常规研究或分步推进已获授权，不要询问是否继续或是否接受缩减范围。一次检索失败或有限的碰撞扫描不能证明不可能。声称资料不存在前，通过 research_find 搜索完整的保留文档和仓库索引。只有所有要求都满足时才能调用 task_complete；仅在确实缺少用户特有信息或需要破坏性操作确认时调用 task_wait。","Audit the original request against your actual successful tool results. If anything remains unimplemented or unverified, continue with the next concrete step now. Choosing an engineering approach or proceeding through smaller milestones is already authorized; do not ask me to approve ordinary research or a reduced scope. A failed search or a small collision scan does not establish impossibility. Search complete retained documents and repository indexes with research_find before claiming resources are absent. Call task_complete only when all requirements are met, or task_wait only for genuinely missing user-specific information or destructive confirmation.")});
           continue;
         }
         for (const call of message.tool_calls) {
@@ -362,7 +371,7 @@ export class LifeAgent {
       }
     } catch (error) {
       failed = true;
-      if (epoch === this.epoch) this.lines.push({role: 'assistant', text: this.text('请求未完成：', 'Request failed: ') + (error as Error).message});
+      if (epoch === this.epoch) this.lines.push({role: 'assistant', text: this.text('请求未完成：', 'Request failed: ') + agentServiceErrorMessage((error as Error).message, this.zh)});
     } finally {
       if (epoch === this.epoch) {
         clearInterval(this.ticker); this.request?.destroy(); this.request = undefined;

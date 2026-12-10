@@ -17,10 +17,24 @@ provide native file dialogs, larger tiled canvases, Agent controls and session r
 
 
 Click cells to toggle them. The buttons play/pause the simulation, cycle the
-speed (1x, 2x, 5x, lightning), clear the grid, and randomize it with the dice button.
-Lightning mode shows a warm yellow bolt and advances exactly one generation per
-frame while playing, without an additional iteration delay. Simulation speed
-therefore follows the frame rate, with input and rendering between generations.
+speed (4 Hz, 10 Hz, 60 Hz, unlimited), clear the grid, and randomize it with the dice button.
+Unlimited mode shows a warm yellow bolt and adaptively batches generations without
+an iteration delay. Mobile hosts use batches of 2, 4, 8, 16, 32 or 64 generations.
+Completed CPU+GPU frame work below 20 ms doubles the batch; work above
+33⅓ ms (30 FPS) halves it. At either threshold the batch is unchanged.
+The minimum remains two generations even under overload. Feedback includes
+both iteration and rendering work, excluding drawable acquisition and host
+presentation pacing. No per-generation prediction scales the fixed rendering cost.
+When the visible canvas width exceeds 128 cells on phones or 256 on tablets,
+each displayed frame independently draws a -1/0/+1 generation offset with
+25%/50%/25% probability around the adaptive base, bounded to 2–64 actual steps.
+At either endpoint, hold has 50% probability and moving one step inward has 50%. Offsets never feed back into the
+base batch. Wide views show the final generation with the existing spatial filtering.
+At or below the device threshold, use unperturbed batches and accumulate every
+visible cell after each generation; interpolate the original dead/live themed
+appearance by its live fraction. Each frame resets the counts, including when
+crossing the zoom threshold. Device identity, not orientation or fold state,
+selects the threshold.
 The boundary button next to speed toggles between **periodic** (four open portals,
 the default) and **fixed/dead** (a solid enclosure). A five-cell glider rests in the lower-left corner of a 4x4 icon grid.
 Switching to periodic opens the wall, then plays 16 recorded Life generations

@@ -84,8 +84,20 @@ void DesktopGameSession::SetControlOcclusions(const std::vector<glm::vec4> &regi
   life_->SetControlOcclusions(regions);
 }
 
+void DesktopGameSession::SetTabletDevice(bool tablet) {
+  life_->SetTabletDevice(tablet);
+}
+
 void DesktopGameSession::SetControlPixelSize(float pixels) {
   life_->SetControlPixelSize(pixels);
+}
+
+bool DesktopGameSession::CaptureLightning(uint32_t steps_per_frame, uint32_t frames) {
+  return life_->CaptureLightning(steps_per_frame, frames);
+}
+
+void DesktopGameSession::SetCaptureCellPixels(float pixels) {
+  life_->SetCaptureCellPixels(pixels);
 }
 
 void DesktopGameSession::SetControlExtentLimit(float height_fraction) {

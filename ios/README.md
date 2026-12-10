@@ -15,7 +15,7 @@ The SwiftUI app hosts the shared App-owned Game of Life UI (`game`) in a Metal v
 Metal backend. Bundle `net.lazyjazz.gameoflife`, version 1.0.2 (build 5), iOS 18+,
 iPhone and iPad.
 
-- Conventional iPhone locks the interface to the orientation the game opened in; gravity turns
+- Conventional iPhone always locks the interface to upright portrait, regardless of launch orientation; gravity turns
   only the button icons. iPad rotates freely and the controls follow the window's
   short edges.
 - Notch and Dynamic Island safe areas, the home-indicator strip and an iPad size
@@ -27,7 +27,7 @@ iPhone and iPad.
   scheduled.
 
 Foldable iPhones (including Duo) use UIKit's `UIHingeInteraction` capability
-on iOS 27.1 and later, follow system orientation, and retain the same game
+on iOS 27.1 and later, follow system orientation only while fully open, and retain the same game
 session when the scene migrates between inner and outer displays. Layout follows
 the current viewport aspect ratio; controls stay at 40 points, matching Harmony's
 40 vp policy, with the current screen scale applied to Metal pixels. Resizing or
@@ -36,7 +36,7 @@ The tiled canvas uses a fixed 360-point reference width for its base cell pitch
 (360 × 0.95 / 64 points), multiplied by the user's zoom and current screen scale.
 Unfolding changes the visible range instead of magnifying cells; density changes
 also rescale the pixel-based pan offset to retain the viewed cell.
-Duo supports all four system orientations. UIKit's active occlusion regions
+Duo supports all four system orientations while fully open; the closed cover and partially open states lock to portrait, with gravity-driven icons. UIKit's active occlusion regions
 (including their interaction margins) move only intersecting buttons along their
 rail; a corner camera does not shift the whole toolbar or reduce the board.
 The cover's portrait randomize action therefore moves left of the camera; in
@@ -132,11 +132,16 @@ profile, so archive unsigned and let the export sign for distribution and upload
 xcodebuild -project out/ios-xcode/GameOfLife.xcodeproj -scheme GameOfLife -configuration Release \
   -destination generic/platform=iOS -archivePath out/ios-archive/GameOfLife.xcarchive \
   CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" archive
+python3 ios/attach_archive_symbols.py out/ios-archive/GameOfLife.xcarchive \
+  out/ios-xcode/Release-iphoneos/GameOfLife.app.dSYM
 xcodebuild -exportArchive -archivePath out/ios-archive/GameOfLife.xcarchive \
   -exportOptionsPlist ExportOptions.plist -exportPath out/ios-export -allowProvisioningUpdates
 ```
 
 Raise `CFBundleVersion` in `gol/Info.plist` for every upload.
+Release builds retain debug symbols while keeping optimization enabled. CMake can
+place the dSYM beside its build products rather than inside the archive; the
+helper above verifies architecture UUIDs before attaching it for export.
 
 ## Smoke hooks
 

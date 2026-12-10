@@ -16,7 +16,7 @@
     "type": "function",
     "function": {
       "name": "canvas_control",
-      "description": "Control the live canvas. play value 1 starts, 0 pauses; speed value 0/1/2/3 is 2/4/10/60 generations per second; boundary value 1 wraps, 0 fixes; view value is zoom and x/y is center; step advances exactly 1..64 generations and pauses. reset/randomize request user confirmation and do not report completion until confirmed.",
+      "description": "Control the live canvas. play value 1 starts, 0 pauses; speed value 0/1/2/3 is 4/10/60 generations per second or unrestricted speed; boundary value 1 wraps, 0 fixes; view value is zoom and x/y is center; step advances exactly 1..64 generations and pauses. reset/randomize request user confirmation and do not report completion until confirmed.",
       "parameters": {
         "type": "object",
         "properties": {

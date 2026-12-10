@@ -1,6 +1,15 @@
 import Foundation
 import Security
 
+// Connectivity decides availability; region only selects a failed-connection hint.
+enum OpenAIRegionDecision: String {
+  case checking, mainland, unavailable, allowed
+  static func evaluate(reachable: Bool, storefront: String?, network: String?) -> Self {
+    if reachable { return .allowed }
+    return storefront == "CHN" || network == "CN" ? .mainland : .unavailable
+  }
+}
+
 // Provider metadata contains public endpoints only. Credentials belong to Keychain.
 enum AgentProvider: String, CaseIterable, Identifiable {
   case openai, deepseek
@@ -29,6 +38,20 @@ enum AgentProvider: String, CaseIterable, Identifiable {
     case .deepseek: address = "https://platform.deepseek.com/api_keys"
     }
     return URL(string: address)!
+  }
+}
+
+// Persist only explicit user choices, independently for each service provider.
+// Version the scope so future changes to the data-sharing terms can ask again.
+enum AgentConsentStore {
+  private static func key(_ provider: AgentProvider) -> String {
+    "agent.consent.v1." + provider.rawValue
+  }
+  static func read(_ provider: AgentProvider, defaults: UserDefaults = .standard) -> Bool {
+    defaults.bool(forKey: key(provider))
+  }
+  static func save(_ allowed: Bool, for provider: AgentProvider, defaults: UserDefaults = .standard) {
+    defaults.set(allowed, forKey: key(provider))
   }
 }
 

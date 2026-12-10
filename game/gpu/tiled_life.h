@@ -35,6 +35,15 @@ class TiledLife {
   bool Toggle(grassland::rhi::ICommandContext *commands, uint32_t x, uint32_t y);
   bool Fill(grassland::rhi::ICommandContext *commands, bool random, uint32_t seed = 0);
 
+  // Reset per-display-frame live counts for a clipped cell rectangle (x,y,w,h).
+  // An empty rectangle disables sampling. Every subsequent Step adds one generation.
+
+  bool BeginTemporalFrame(grassland::rhi::ICommandContext *commands, glm::uvec4 region);
+
+  grassland::rhi::IBuffer *TemporalCounts() const {
+    return temporal_.Get();
+  }
+
   // Rebuild only tiles changed since the last mip update, then reduce their
   // population totals. Call lazily for subpixel views; all work stays on GPU.
   bool UpdateMipmaps(grassland::rhi::ICommandContext *commands);
@@ -73,6 +82,9 @@ class TiledLife {
 
  private:
   bool Dispatch(grassland::rhi::ICommandContext *commands, uint32_t phase, uint32_t count);
+  grassland::rhi::ObjPtr<grassland::rhi::IDevice> device_;
+  grassland::rhi::ObjPtr<grassland::rhi::IBuffer> temporal_;
+  uint32_t temporal_cells_{}, temporal_samples_{};
   uint32_t tile_count_{};
   uint32_t compute_axis_{};
   uint32_t compute_count_{};
@@ -92,7 +104,7 @@ class TiledLife {
   uint32_t generation_{};
   uint32_t NextGeneration();
   grassland::rhi::ObjPtr<grassland::rhi::IBindingGroup> bindings_;
-  std::array<grassland::rhi::ObjPtr<grassland::rhi::IComputeProgram>, 9> programs_;
+  std::array<grassland::rhi::ObjPtr<grassland::rhi::IComputeProgram>, 10> programs_;
 };
 
 }  // namespace life_demo

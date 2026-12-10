@@ -52,60 +52,53 @@
 
   <section id="zh" lang="zh-CN">
     <h2>中文</h2>
-    <p class="date">生效日期：2026 年 10 月 10 日</p>
-    <p>本政策适用于 LazyJazzDev 开发的「生命游戏」应用（iOS 与 HarmonyOS 版本）。</p>
-
-    <h3>信息处理概况</h3>
-    <p>本应用不需要注册或登录，不包含广告、数据分析或第三方统计 SDK，游戏离线运行。更新后的 HarmonyOS 版本已移除重力传感器读取，按钮图标固定显示。我们不会上传、出售或向第三方提供这些信息，也不将其用于识别身份、统计分析或广告。</p>
-
-    <h3>您保存的图案</h3>
-    <p>您在应用内保存的图案仅保存在本设备上属于本应用的存储空间中，不会上传。卸载应用会删除这些文件。使用「从系统文件读取」或「保存到系统文件」时，应用只访问您在系统文件选择器中主动选择的文件。</p>
-
-    <h3>HarmonyOS：固定图标</h3>
-    <p>2026 年 10 月 10 日修订的版本已移除重力传感器功能，不订阅或读取重力传感器信息，也不提供自动转向开关。旧版本曾将重力分量用于本机即时计算按钮图标方向，不记录、不上传或共享；请更新到移除此功能的版本。</p>
-    <h3>iOS：设备方向</h3>
-    <p>iOS 版本使用系统提供的设备方向通知让按钮图标保持正向。方向信息仅在本机即时使用，不记录或传输。</p>
-
-    <h3>权限</h3>
-    <p>本应用不申请相机、麦克风、位置、通讯录或网络权限。</p>
-
-    <h3>儿童</h3>
-    <p>本应用适合所有年龄段使用，上述最小范围和本机处理规则同样适用于儿童。</p>
-
-    <h3>政策变更</h3>
-    <p>如果本政策发生变更，我们会更新本页面并修改生效日期。</p>
-
-    <h3>联系我们</h3>
-    <p>如有疑问，请通过 <a href="https://github.com/LazyJazzDev/Game-of-Life-Mobile/issues">GitHub Issues</a> 联系我们。</p>
+    <p class="date">更新及生效日期：2026 年 12 月 9 日 · 适用于 1.0.3 及后续版本</p>
+    <p>本政策适用于 LazyJazzDev 开发的「生命游戏」iOS 与 HarmonyOS 应用。核心模拟无需账号，可离线使用。应用没有广告、第三方统计或广告追踪 SDK。可选人工智能（AI）助手需要网络及您自己的服务商账号和应用程序接口密钥（API Key）。您自行与服务商订立服务协议、开通并购买或取得服务权限，再将应用程序接口密钥（API Key）配置到本应用。本应用仅提供调用工具，不自行运营或直接提供模型服务；下载安装本应用不附带模型账号、调用额度或服务访问资格。</p>
+    <h3>本地画布、图案与设置</h3>
+    <p>画布存档、我的图案和设置保存在本设备的应用存储空间。应用不会自动将全部存档上传到开发者服务器。使用系统文件选择器时，只访问您选择的文件；导出后的文件由您选择的存储服务管理。使用 AI 功能时，必要的画布或图案数据可能作为任务上下文发送给您选择的服务商，见下文。</p>
+    <h3>可选 AI 助手及数据发送</h3>
+    <p>您选择 OpenAI 或 DeepSeek、配置自己的 API Key，并开启界面中的发送许可后，应用才会为 AI 对话发送您的消息、对话上下文、必要的画布/图案数据和工具执行结果。请求直接通过 HTTPS 发往所选服务商，不经过开发者运营的中转服务器。服务商也会接收到网络请求所需的信息，例如 IP 地址。查询模型列表时，应用会使用您配置的 API Key 向该服务商认证。</p>
+    <p>AI 可按任务检索公开资料、下载公开图案或执行研究脚本。此时，查询词、请求的地址及常规网络信息会发送给对应网站（例如 GitHub）；必要的公开资料摘要和工具结果可能再发送给 AI 服务商。JavaScript/Python 研究运行时可能从 jsDelivr 或 unpkg 下载运行组件并在设备上缓存。API Key 不交给这些研究脚本或资料网站。</p>
+    <p>iOS 版优先检查 OpenAI 网络连接；服务器可连接时，商店或网络地区不会单独阻止使用。连接失败后，应用可读取本机 App Store 商店地区，并通过 Cloudflare（www.cloudflare.com）查询网络所在国家或地区，以选择连接失败提示。诊断请求不携带应用程序接口密钥（API Key）、对话或画布内容；Cloudflare 会收到连接 IP 等常规网络信息，应用不保存或记录 IP。地区无法确定时显示普通网络错误。您可重新检查连接或选择 DeepSeek；基础模拟不受影响。</p>
+    <p>HarmonyOS 版在 OpenAI 网络连接失败后，可向 Cloudflare（www.cloudflare.com）发起网络诊断请求以判断出口 IP 所属国家或地区。Cloudflare 会收到连接 IP 等常规网络信息；请求不携带 API Key、对话或画布内容。应用只在本次诊断中读取国家代码，不保存或记录 IP，无法确定地区时显示普通网络错误。该查询可能涉及境外处理。</p>
+    <p>各服务商按其适用协议和政策处理收到的数据，可能在您所在地区以外处理。请参阅 <a href="https://openai.com/enterprise-privacy/">OpenAI 商业/API 数据说明</a>、<a href="https://openai.com/policies/privacy-policy/">OpenAI 隐私政策</a>及 <a href="https://cdn.deepseek.com/policies/en-US/deepseek-privacy-policy.html">DeepSeek 隐私政策</a>，并核对您自己的 API 账号条款。不要在对话中输入不希望发送给服务商的个人或敏感信息。</p>
+    <p>Agent 交互的传输范围包括您输入的任务和后续消息、当前会话中保留的历史消息与模型回复、工具名称和参数，以及执行后的工具结果。结果可能包含画布尺寸、代数、模拟状态、所读取区域的活细胞坐标、细胞数量与校验摘要、图案或模板名称和属性、研究文档内容、脚本输出及错误信息。工具通常在本设备执行，但结果会加入后续模型请求；本地执行不表示结果只留在本地。同一任务可能连续发送多轮请求，不会为每一步工具调用单独询问发送许可。应用不会默认上传整个存档目录；任务调用相应读取工具时，相关内容可能进入发送上下文。模型列表查询与对话发送许可分开，只需服务商认证，不需要发送对话或画布。</p>
+    <h3>API Key 的保存和删除</h3>
+    <p>API Key 按服务商分别保存在系统安全凭据存储中，不作为普通偏好设置或画布存档保存。iOS 钥匙串设置为设备解锁时可访问、仅限本设备；HarmonyOS Asset Store 设置为设备解锁时可访问。保存成功后，退出并重新启动应用会继续读取已保存的 Key，无需重复输入。应用不会主动将 Key 同步至开发者服务器。发送 API 请求时，应用读取 Key，并通过 HTTPS 请求的认证头发送给对应服务商；Key 不作为 Agent 对话或工具参数发送。请勿自行将 Key 粘贴到对话、研究文档或脚本中，否则这些内容可能随任务上下文发送。</p>
+    <p>iOS 使用系统钥匙串，HarmonyOS 使用系统 Asset Store 保存 API Key。Key 用于向您选择的服务商认证，不打包进应用、不提供给其他用户。您可在 AI 设置中删除对应服务商的 Key，也可在服务商后台撤销它。停用发送许可或停止当前任务可阻止后续 AI 对话请求，但不能撤回已经发送的数据；相关访问或删除请求需联系接收数据的服务商。</p>
+    <h3>方向与重力传感器</h3>
+    <p>iOS 使用设备方向通知旋转图标。HarmonyOS 在已同意隐私政策、游戏位于前台、页面锁定竖屏且系统自动旋转开启时，读取重力传感器分量，仅用于即时计算图标方向。关闭系统自动旋转、离开游戏或进入后台会停止该监听。方向/重力样本不保存、不上传，也不用于身份识别、广告或统计。平板与展开的折叠屏根据系统方向调整页面。</p>
+    <h3>网络、权限与平台服务</h3>
+    <p>应用不申请相机、麦克风、定位或通讯录权限。HarmonyOS 声明互联网权限，用于可选 AI、公开资料访问和 AppGallery 托管隐私服务。AppGallery 隐私服务用于展示政策、查询同意状态及处理撤回；相应平台服务受华为适用政策约束。</p>
+    <h3>您的控制与数据保留</h3>
+    <p>您可以不配置 AI，继续离线使用核心模拟；可以删除保存的图案、在 AI 设置中删除 Key，或清除应用数据。卸载通常会移除应用沙盒中的文件；iOS 钥匙串项目可能保留，因此建议卸载前在应用内删除 Key，或到服务商后台撤销。已导出文件需在您选择的存储位置另行删除。研究组件缓存由系统 WebView/应用数据管理。我们不出售个人信息，也不把这些功能产生的信息用于广告追踪。</p>
+    <h3>未成年人、更新与联系</h3>
+    <p>未成年人请在监护人指导下使用。可选 AI 服务受各服务商的年龄、账号及使用条款限制；不要让儿童向 AI 发送个人信息。政策发生变化时，我们会更新本页及日期。应用投诉举报及隐私问题可发送至 <a href="mailto:support@lazyjazz.net">support@lazyjazz.net</a>，由开发者受理。请仅提供处理问题所需的说明及自愿提供的脱敏材料，不要发送 API Key。来信地址、内容及处理记录仅用于问题处理和依法协助，由开发者管理并按处理需要保留；不会自动附带应用对话或存档。核查所需的应用端数据由您从设备端自主提供；开发者可对本应用产生的内容提供辅助解读支持，并负责应用侧问题的核查与必要修复。模型内容及 API 服务问题也可向 DeepSeek 官方邮箱 <a href="mailto:api-service@deepseek.com">api-service@deepseek.com</a>反馈。普通功能建议仍可通过 <a href="https://github.com/LazyJazzDev/Game-of-Life-Mobile/issues">项目支持页面</a>提交；请勿公开敏感信息。</p>
   </section>
-
   <section id="en" lang="en">
     <h2>English</h2>
-    <p class="date">Effective date: October 10, 2026</p>
-    <p>This policy applies to the Game of Life app (iOS and HarmonyOS) developed by LazyJazzDev.</p>
-
-    <h3>Information processing</h3>
-    <p>The app requires no account or sign-in, has no advertising, analytics or third-party tracking SDKs, and runs offline. The updated HarmonyOS version removes gravity sensor access and keeps button icons fixed. We do not upload, sell, share, identify users from, or use this information for analytics or advertising.</p>
-
-    <h3>Your saved patterns</h3>
-    <p>Patterns you save in the app stay in the app's own storage on your device and are never uploaded. Deleting the app deletes them. When you choose Open from Files or Save to Files, the app accesses only the files you select in the system file picker.</p>
-
-    <h3>HarmonyOS: fixed icons</h3>
-    <p>The revision dated October 10, 2026 removes the gravity sensor feature. It does not subscribe to or read gravity sensor information and has no automatic icon-rotation toggle. Earlier versions used gravity components only for immediate on-device icon rotation, without recording, uploading or sharing them. Please update to the version that removes this feature.</p>
-    <h3>iOS: device orientation</h3>
-    <p>The iOS version uses system device-orientation notifications to keep button icons upright. Orientation information is used immediately on-device and is not recorded or transmitted.</p>
-
-    <h3>Permissions</h3>
-    <p>The app does not request camera, microphone, location, contacts or network permissions.</p>
-
-    <h3>Children</h3>
-    <p>The app is suitable for all ages. The same minimal, on-device processing practices apply to children.</p>
-
-    <h3>Changes to this policy</h3>
-    <p>If this policy changes, we will update this page and its effective date.</p>
-
-    <h3>Contact</h3>
-    <p>For questions, contact us through <a href="https://github.com/LazyJazzDev/Game-of-Life-Mobile/issues">GitHub Issues</a>.</p>
+    <p class="date">Updated and effective: December 9, 2026 · Version 1.0.3 and later</p>
+    <p>This policy covers the iOS and HarmonyOS Game of Life apps developed by LazyJazzDev. The core simulation works offline without an account. The app contains no advertising, third-party analytics or advertising-tracking SDKs. The optional AI assistant requires internet access and your own provider account and API key. You independently agree to the provider’s terms and purchase or obtain service access, then configure your key in this app. The app is a client tool and does not operate or directly provide model services. Downloading the app does not include a model account, usage credits or access to the provider’s service.</p>
+    <h3>Local canvas, patterns and settings</h3>
+    <p>Canvas saves, My Patterns and settings are stored in the app's storage on your device. The app does not automatically upload all saves to a developer-operated server. The system file picker accesses the files you select; exported files are managed by your chosen storage service. When using AI, relevant canvas or pattern data may be sent as task context as described below.</p>
+    <h3>Optional AI and data transmission</h3>
+    <p>After you select OpenAI or DeepSeek, configure your API key and enable the displayed sending consent, AI conversations send your messages, conversation context, necessary canvas/pattern data and tool results to that provider. HTTPS requests go directly to the selected provider, without a developer-operated relay. The provider also receives normal network information, such as your IP address. Model-list requests authenticate to the selected provider using your configured key.</p>
+    <p>For your task, the assistant may search public sources, download public patterns or execute research scripts. Search terms, requested URLs and normal network information are sent to the relevant sites, such as GitHub. Relevant public-source excerpts and tool results may then be sent to the AI provider. JavaScript/Python research runtimes may download components from jsDelivr or unpkg and cache them on the device. API keys are not provided to research scripts or source websites.</p>
+    <p>The iOS app checks OpenAI network connectivity first. When the server can be reached, storefront or network region alone does not prevent use. After a connection failure, the app may read the App Store storefront locally and query Cloudflare (www.cloudflare.com) for the network country or region to select an error message. Diagnostics contain no API key, conversation or canvas content. Cloudflare receives normal connection information such as the IP address; the app does not store or log the IP. Unknown regions produce a generic network error. You can retry the connection or select DeepSeek; the core simulation is unaffected.</p>
+    <p>On HarmonyOS, after an OpenAI network connection fails, a diagnostic request may be sent to Cloudflare (www.cloudflare.com) to identify the country or region of the public IP. Cloudflare receives normal connection information, including the IP address, but no API key, conversation, or canvas data. The app reads only the country code for that diagnosis and does not store or log the IP. Unknown locations produce a generic network error. This request may involve processing outside your country.</p>
+    <p>Providers process received data under their applicable agreements and policies, potentially outside your region. See <a href="https://openai.com/enterprise-privacy/">OpenAI business/API data information</a>, the <a href="https://openai.com/policies/privacy-policy/">OpenAI Privacy Policy</a> and the <a href="https://cdn.deepseek.com/policies/en-US/deepseek-privacy-policy.html">DeepSeek Privacy Policy</a>, together with your API account terms. Do not enter personal or sensitive information that you do not want sent to a provider.</p>
+    <p>Agent requests include your task and follow-up messages, retained messages and model replies from the current conversation, tool names and arguments, and executed tool results. Results may contain canvas dimensions, generation and simulation state, live-cell coordinates in a requested region, population counts and verification summaries, pattern/template names and properties, research document contents, script output and errors. Tools generally execute on the device, but their results enter subsequent model requests: local execution does not mean results remain only on the device. A task may involve multiple consecutive requests without a separate sending-consent prompt for each tool call. The app does not upload the entire saves directory by default; content read through relevant tools may enter the transmitted context. Model-list queries are separate from conversation consent and require provider authentication, without sending conversation or canvas data.</p>
+    <h3>API key storage and deletion</h3>
+    <p>API keys are stored separately for each provider in system secure credential storage, rather than ordinary preferences or canvas saves. iOS Keychain access is restricted to when the device is unlocked and to this device only. HarmonyOS Asset Store access is restricted to when the device is unlocked. After a successful save, the app reads the saved key again after quitting and restarting, so it need not be entered again. The app does not actively synchronize keys to a developer-operated server. For API requests, the app reads the key and sends it in the HTTPS authentication header to the corresponding provider, not as Agent conversation content or tool arguments. Do not paste keys into conversations, research documents or scripts yourself, as those contents may be transmitted as task context.</p>
+    <p>Keys are stored in iOS Keychain or HarmonyOS Asset Store and used to authenticate with your chosen provider. They are not bundled with the app or shared with other users. Delete a provider's key in AI settings or revoke it through the provider. Turning off sending consent or stopping a task prevents subsequent AI conversation requests but cannot recall data already sent. Contact the receiving provider about access or deletion of that data.</p>
+    <h3>Orientation and gravity sensors</h3>
+    <p>iOS uses device-orientation notifications to orient icons. On HarmonyOS, gravity components are read only after privacy consent, while the game is in the foreground with its page portrait-locked and system auto-rotation enabled. They are used immediately to orient icons. Disabling system auto-rotation, leaving the game or backgrounding it stops this listener. Orientation/gravity samples are not stored, uploaded or used for identification, advertising or analytics. Tablets and unfolded foldables adapt their page to system orientation.</p>
+    <h3>Network, permissions and platform services</h3>
+    <p>The app does not request camera, microphone, location or contacts permissions. HarmonyOS declares internet permission for optional AI, public-source access and AppGallery's hosted privacy service. That service displays the policy, checks consent and handles withdrawal, subject to Huawei's applicable policies.</p>
+    <h3>Your choices and retention</h3>
+    <p>You can leave AI unconfigured and use the core simulation offline. You can delete saved patterns, delete keys in AI settings or clear app data. Uninstalling normally removes sandbox files; iOS Keychain items may remain, so delete the key in the app before uninstalling or revoke it with the provider. Delete exported files separately at their chosen destination. Research component caches are managed through system WebView/app data. We do not sell personal information or use information from these features for advertising tracking.</p>
+    <h3>Minors, changes and contact</h3>
+    <p>Minors should use the app with a guardian's guidance. Optional AI services have their own age, account and usage requirements; children should not send personal information to AI. Changes will be reflected on this page and in its date. For app complaints or privacy questions, contact the developer at <a href="mailto:support@lazyjazz.net">support@lazyjazz.net</a>. Provide only the details needed to investigate and optional redacted materials; do not send API keys. Your email address, message and handling records are managed by the developer and retained as needed for resolving the issue and lawful assistance. App conversations and saves are not attached automatically. You may provide relevant app data from your device; the developer can help interpret app-generated content and investigate and fix app-side issues. Model content and API service concerns may also be reported to DeepSeek at <a href="mailto:api-service@deepseek.com">api-service@deepseek.com</a>. General suggestions may still be posted on the <a href="https://github.com/LazyJazzDev/Game-of-Life-Mobile/issues">project support page</a>; do not post sensitive information.</p>
   </section>
 </main>
 </body>

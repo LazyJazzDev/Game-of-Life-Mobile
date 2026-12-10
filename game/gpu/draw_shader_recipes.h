@@ -6,7 +6,8 @@ inline grassland::rhi::BindingLayoutDesc DrawLayout() {
   return {{{0, rhi::BINDING_BYTE_ADDRESS_BUFFER},
            {1, rhi::BINDING_UNIFORM_BUFFER},
            {2, rhi::BINDING_BYTE_ADDRESS_BUFFER},
-           {3, rhi::BINDING_BYTE_ADDRESS_BUFFER}}};
+           {3, rhi::BINDING_BYTE_ADDRESS_BUFFER},
+           {4, rhi::BINDING_BYTE_ADDRESS_BUFFER}}};
 }
 
 inline grassland::rhi::BindingLayoutDesc ResolveLayout() {

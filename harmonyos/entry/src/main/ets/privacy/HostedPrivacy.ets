@@ -1,5 +1,5 @@
 import { privacyManager } from '@kit.AppGalleryKit';
-import { commonEventManager } from '@kit.BasicServicesKit';
+import { commonEventManager, BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { common } from '@kit.AbilityKit';
 
@@ -8,32 +8,54 @@ export class HostedPrivacy {
   private subscriber?: commonEventManager.CommonEventSubscriber;
   private disposed: boolean = false;
 
+  private failure(stage: string, error: BusinessError): void {
+    // Record only the operation and SDK code, never user data or provider keys.
+    hilog.error(0, 'HostedPrivacy', '%{public}s failed code=%{public}d', stage, error.code ?? -1);
+  }
+
   isAgreed(): boolean {
-    const info = privacyManager.getAppPrivacyMgmtInfo();
-    if (info.type !== privacyManager.AppPrivacyMgmtType.FULL_MODE) return false;
-    const results = privacyManager.getAppPrivacyResult();
-    const policies = info.privacyInfo.filter(link =>
-      link.type === privacyManager.AppPrivacyLinkType.PRIVACY_STATEMENT_LINK);
-    return policies.length > 0 && policies.every(link => results.some(result =>
-      result.type === privacyManager.AppPrivacyType.PRIVACY_AGREEMENT &&
-      result.id === link.id && result.versionCode === link.versionCode &&
-      result.result === privacyManager.AppPrivacyResultType.FULL_MODE_AGREED));
+    let stage = 'getAppPrivacyMgmtInfo';
+    try {
+      const info = privacyManager.getAppPrivacyMgmtInfo();
+      if (info.type !== privacyManager.AppPrivacyMgmtType.FULL_MODE) return false;
+      stage = 'getAppPrivacyResult';
+      const results = privacyManager.getAppPrivacyResult();
+      const policies = info.privacyInfo.filter(link =>
+        link.type === privacyManager.AppPrivacyLinkType.PRIVACY_STATEMENT_LINK);
+      return policies.length > 0 && policies.every(link => results.some(result =>
+        result.type === privacyManager.AppPrivacyType.PRIVACY_AGREEMENT &&
+        result.id === link.id && result.versionCode === link.versionCode &&
+        result.result === privacyManager.AppPrivacyResultType.FULL_MODE_AGREED));
+    } catch (error) {
+      this.failure(stage, error as BusinessError);
+      throw new Error((error as BusinessError).message);
+    }
   }
 
   async observe(changed: () => void): Promise<void> {
-    const subscriber = await commonEventManager.createSubscriber({
-      events: ['usual.event.PRIVACY_STATE_CHANGED']
-    });
-    if (this.disposed) return;
-    this.subscriber = subscriber;
-    commonEventManager.subscribe(subscriber, (error) => {
-      // The broadcast is a wakeup only; query this app's authoritative record again.
-      if (!error && !this.disposed) changed();
-    });
+    try {
+      const subscriber = await commonEventManager.createSubscriber({
+        events: ['usual.event.PRIVACY_STATE_CHANGED']
+      });
+      if (this.disposed) return;
+      this.subscriber = subscriber;
+      commonEventManager.subscribe(subscriber, (error) => {
+        // The broadcast is a wakeup only; query this app's authoritative record again.
+        if (!error && !this.disposed) changed();
+      });
+    } catch (error) {
+      this.failure('subscribePrivacyEvent', error as BusinessError);
+      throw new Error((error as BusinessError).message);
+    }
   }
 
   async request(context: common.UIAbilityContext): Promise<void> {
-    await privacyManager.requestAppPrivacyConsent(context);
+    try {
+      await privacyManager.requestAppPrivacyConsent(context);
+    } catch (error) {
+      this.failure('requestAppPrivacyConsent', error as BusinessError);
+      throw new Error((error as BusinessError).message);
+    }
   }
 
   async showPolicy(context: common.UIAbilityContext): Promise<void> {

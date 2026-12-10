@@ -21,7 +21,7 @@ LongMarch RHI's Vulkan backend into an XComponent surface.
 |---|---|
 | `AppScope/` | Bundle name, version, app name (en/zh) and the layered icon (`game/tools/app_icon.py`) |
 | `entry/src/main/ets/entryability/EntryAbility.ets` | Fullscreen window, native initialization, foreground/background |
-| `entry/src/main/ets/pages/Index.ets` | Game page: touch and pinch input, fixed-orientation icons, grid-size popover, pattern library |
+| `entry/src/main/ets/pages/Index.ets` | Game page: touch and pinch input, gravity-oriented icons, grid-size popover, pattern library |
 | `entry/src/main/resources/` | Strings (en/zh) and the bundled game resources (`rawfile/Resources`, generated) |
 | `entry/src/main/cpp/` | Native build entry for DevEco; builds `native/` |
 | `native/` | N-API bridge, render-thread host, Vulkan presentation and the hosted game session |
@@ -40,8 +40,11 @@ current display density. Folding changes available canvas space and toolbar
 placement, not the target control size; unusually small windows shrink controls
 to keep them inside the surface. Desktop and iOS sizing remain unchanged.
 
-The window uses `AUTO_ROTATION_RESTRICTED`: HarmonyOS handles orientation and
-respects the user's rotation lock. The app does not subscribe to motion sensors.
+Ordinary phones and closed foldables use upright `PORTRAIT`, regardless of launch
+orientation. Tablets and expanded foldables use `AUTO_ROTATION_RESTRICTED`,
+respecting the user's system rotation lock. While the page is locked and system
+auto-rotation is enabled, gravity rotates the button icons only. Gravity tracking starts after privacy consent and
+stops in the background or when the page follows system rotation.
 Window/area changes refresh density and cutout/gesture insets, cancel in-flight
 touch gestures and dismiss stale size popovers. Landscape uses side toolbars;
 portrait uses top/bottom controls without resetting the simulation.
@@ -86,12 +89,16 @@ BUILD_MODE=release TASK=assembleApp sh harmonyos/build_hap.sh
 ```
 
 The package is written to `build/outputs/default/harmonyos-default-signed.app`.
+The command checks that the default product selects a release Profile matching
+the app bundle. Release build mode alone does not change the signing configuration.
 
 ## Behavior
 
 - The page opens the game as soon as the bundled resources are extracted.
-- The interface and button icons keep the orientation the game opened in.
-  HarmonyOS does not subscribe to gravity sensors or offer sensor-based rotation.
+- Ordinary phones and folded phones always open upright in portrait. Tablets
+  and expanded foldables follow system auto-rotation. In portrait, button icons
+  follow gravity only while system auto-rotation is enabled; locking rotation
+  freezes their current direction.
 - One finger edits cells or pans an enlarged grid; two fingers pan and pinch.
 - Open and save start in the in-app pattern library (736 Life Lexicon patterns in
   folders, plus My Patterns); the system document picker is one link away.
@@ -100,14 +107,13 @@ The package is written to `build/outputs/default/harmonyos-default-signed.app`.
 
 ## Privacy verification
 
-The HarmonyOS implementation contains no sensor subscriptions, consent prompt or
-rotation preference. Verify an upgrade from the earlier consent-enabled build:
-the game opens directly and icons stay fixed even if rotation was previously
-enabled. Check normal editing, pattern loading and saving on a real phone.
-
-When submitting this sensor-free package, update AppGallery privacy labels and
-the listing to remove gravity sensor collection. Do not resubmit the older
-sensor-reading package with labels claiming that it does not read sensors.
+Gravity is subscribed to only after privacy consent, while the game is visible,
+its page is portrait-locked, and system auto-rotation is enabled. Samples are
+used locally for icon direction and are not stored or transmitted. The system
+rotation setting is observed while active and re-read on foreground entry.
+Verify that toggling rotation lock freezes/resumes icons without rotating the
+phone page, including after an application restart. AppGallery privacy labels
+must reflect this sensor use before submitting this build.
 
 ## Mate 60 graphics investigation
 
@@ -183,6 +189,15 @@ ID and version. Missing hosting configuration or a service error leaves the app
 on a retry/exit screen. This is intentional; do not publish this build without
 associating the hosted policy.
 
+After every console save or API metadata/package update, and immediately before
+submitting review, run `AGC_CREDENTIALS_FILE=/path/to/agc-client.json python3
+tools/check_huawei_privacy.py` from the repository root. It must pass: a public
+policy URL alone is insufficient; `privacyAgreementId` must be populated and
+match the URL. On 2026-12-09, the rejected build 141 had a working URL but an
+empty association; reselecting the hosted policy and saving restored it. Local
+debug metadata does not verify this release-side configuration. This read-only
+check does not submit review or prove production service availability.
+
 The pattern library footer provides **Privacy policy** and **Withdraw consent**.
 The policy URL comes from `getAppPrivacyMgmtInfo()`, rather than the shared iOS
 privacy webpage. Withdrawal preserves saved patterns and exits the app; the
@@ -194,6 +209,23 @@ entry module metadata, set `appgallery_privacy_hosted` to `"1"` and
 `appgallery_privacy_link_privacy_statement` to the generated HTTPS policy URL.
 Restore the module file after building; do not treat a side-loaded release build
 as a test of production hosting. Simulators do not support this service.
+
+Use `python3 harmonyos/build_device.py` for this local workflow. It temporarily
+selects the existing device signing profile and inserts the two required metadata
+entries, builds in debug mode, copies the HAP to
+`out/harmony-device/entry-debug-signed.hap`, then restores release configuration
+in a finally block. Do not run it concurrently with another HarmonyOS build.
+Changing only a release HAP's signing certificate is insufficient.
+
+On 2026-12-10, build 153 side-loaded with debug signing but release build mode
+and no local metadata returned management type 0, zero privacy links and
+requestAppPrivacyConsent error 1006700003 on Mate 70. Building the same source
+with the documented local debug configuration returned type 1 and one link and
+displayed the system agreement. The user accepted and reached the canvas. A subsequent force-stop/restart
+returned directly to the canvas (agent screenshot verification).
+This identifies the local test packaging fault; it does not resolve or explain
+the separate first automatic launch failure in cloud release testing.
+
 
 Before release, test fresh installation, accept/decline, relaunch without a
 second prompt, policy viewing, withdrawal, updated policy consent, and offline
@@ -223,11 +255,65 @@ only a still-pending native request.
 /Applications/DevEco-Studio.app/Contents/tools/node/bin/node harmonyos/tests/file_recovery.cjs
 ```
 
-Build 13 requests system consent automatically on launch when no current consent
-exists. It does not show an intermediate consent page. Acceptance starts the
-game; cancellation exits. Only service failures expose retry/exit controls.
-`harmonyos/tests/privacy_startup.cjs` checks automatic launch and duplicate-event,
-acceptance, cancellation, failure and late-completion behavior.
+Build 154 restores the build 94 startup policy: after subscribing, query the
+system's authoritative consent record; if not agreed, request consent once per
+page lifetime. `privacyRequested` prevents repeated foreground/event requests,
+and `privacyBusy` prevents concurrent requests. SDK query failures continue to
+show the localized error with manual retry, matching the old behavior.
+Builds 151–153 temporarily omitted the automatic request; the suspected duplicate
+system-window conflict was not established by runtime evidence. The request
+removal is reverted rather than treated as a proven fix.
+`harmonyos/tests/privacy_startup.cjs` covers the automatic one-shot request,
+authoritative consent, revocation, metadata failures, manual retry and disposal.
+
+Cloud evidence on 2026-12-10: build 151 on Mate 90 passed consent, withdrawal and
+restart (user verification), and canvas rendering after force-stop/restart
+(agent verification). This was an update over build 150. Build 152 has identical
+compiled code/resources and changed build metadata only. In a subsequent new
+cloud session, the user installed build 152 and reported the system privacy
+agreement on first launch; the agent independently observed the complete consent
+page. The user then accepted and confirmed normal entry into the canvas; the
+agent independently observed the grid, toolbar and Agent capsule. This completes
+the first-install-to-canvas check in that new cloud session.
+See `out/review-20261209/huawei-cloud151-result.json` and
+`huawei-cloud152-result.json`. The earlier 1006700003 error followed by a
+successful cold restart of the same release package suggests service state or
+timing; the platform-internal cause remains unconfirmed. A working consent flow
+does not by itself prove every fresh-install environment works.
+
+#### Privacy investigation build history (141–152)
+
+These are build identifiers for 1.0.4, not separate product versions. The audit
+compared archived HAP contents as well as cloud results; there is no separate Git
+commit for each build. Detailed comparison: `out/review-20261209/build-history-audit.json`.
+
+| Build | Purpose / change | Current disposition |
+| --- | --- | --- |
+| 141 | Reproduced startup failure after restoring the AGC policy association | Historical baseline |
+| 142–144 | Added privacy diagnostics, subscription error reporting and policy/result details | Detailed tracing removed in 149; concise SDK failure logging retained |
+| 145 | Added crash-event diagnostics to distinguish consent failure from native crash | Removed in 149 |
+| 146 | Added native pipeline creation tracing | Removed in 149 |
+| 147–148 | Fixed shader buffer descriptor aliases, including scalar reads and unsigned zero stores | Retained; cloud canvas and restart passed |
+| 149 | Removed temporary privacy/crash/pipeline tracing | Retained cleanup |
+| 150 | Tried requesting system consent when the initial metadata query failed | Superseded in 151 |
+| 151 | Removed automatic startup requests; kept system-managed consent and authoritative checks | Current startup behavior |
+| 152 | Changed build metadata only; code, native libraries and resources identical to 151 | Tested candidate |
+
+Post-152 cleanup removes SDK operation names/error codes from the user-facing
+error message and removes the now-unused `lastError` field. SDK failures remain
+in HiLog. Debug-only privacy simulation metadata is no longer in the shared
+module manifest; use the local debug-only setup described above when needed.
+This cleanup was compiled locally and passed both privacy tests. The archived
+build 152 candidate is unchanged. Cleanup build 153 was uploaded only to cloud
+debugging on 2026-12-10 (Mate 90, HarmonyOS 7.0.0.130/API 26). Its first automatic
+launch reported unavailable privacy information. A same-package cold restart
+displayed the system agreement; after user consent, the canvas appeared and a
+force-stop/restart returned directly to the canvas. This is a partial pass, not
+a first-launch pass; it does not establish whether metadata removal caused the
+initial failure. The cloud device was released; no review was submitted.
+Keep regression tests, signing/association checks and shader descriptor validation.
+The existing debug-gated screenshot/Agent test entry points are intentional tools,
+not temporary privacy-investigation instrumentation.
 
 Build 14 also updates this application's `harmonyos/native/Host.cpp` (which is
 built separately from LongMarch's demo host) to publish recoverable `fileError`.

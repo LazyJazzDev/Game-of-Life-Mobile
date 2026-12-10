@@ -70,6 +70,14 @@ class GameOfLife : public Application {
   // Host-selected icon size in framebuffer pixels, independent of window extent.
   // Zero restores proportional desktop sizing. Small windows may shrink to fit.
   void SetControlPixelSize(float pixels);
+
+  void SetTabletDevice(bool tablet) {
+    temporal_width_limit_ = tablet ? 256 : 128;
+  }
+
+  // Optional fixed camera reference for deterministic, density-matched captures.
+  void SetCaptureCellPixels(float pixels);
+  bool CaptureLightning(uint32_t steps_per_frame, uint32_t frames);
   // Precise host occlusions (normalized x/y/width/height, including safety margins).
   // An empty list still enables local avoidance instead of whole-edge safe areas.
   void SetControlOcclusions(const std::vector<glm::vec4> &regions);
@@ -133,6 +141,8 @@ class GameOfLife : public Application {
 
  private:
   bool PrepareScene(rhi::ICommandContext *commands) override;
+  bool PrepareSimulation(rhi::ICommandContext *commands) override;
+  bool MeasureFrameWork() const override;
   void QueueCenteredPattern();
   std::string SaveTiledState(const std::string &path);
   int LoadTiledState(const std::string &path, std::string &error);
@@ -145,6 +155,8 @@ class GameOfLife : public Application {
 
   void InitCells(int width, int height);
   void LayoutCells();
+  bool TemporalDisplay() const;
+  float temporal_width_limit_{128};
   void DrawCellGrid();
   void DrawGridRuler();
   void ResizeGrid(int width, int height);
@@ -186,6 +198,8 @@ class GameOfLife : public Application {
   std::vector<glm::vec4> control_occlusions_;
   float control_extent_limit_{};
   float control_pixel_size_{};
+  float capture_cell_pixels_{};
+  bool capture_lightning_frozen_{};
   bool sliders_were_dragging_{false};
   uint32_t magnify_callback_{};
   uint32_t scroll_callback_{};

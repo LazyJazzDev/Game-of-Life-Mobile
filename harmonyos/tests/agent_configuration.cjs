@@ -1,0 +1,91 @@
+// Exercise production configuration methods with deferred storage/network results.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const ts = require('/Applications/DevEco-Studio.app/Contents/tools/hvigor/hvigor-ohos-plugin/node_modules/typescript');
+const source = fs.readFileSync('harmonyos/entry/src/main/ets/pages/Index.ets', 'utf8');
+const methods = source.slice(source.indexOf('  private setAgentConsent('), source.indexOf('  private agentVisibilityChanged():'));
+const pending = () => { let resolve, reject; const promise = new Promise((a,b) => {resolve=a;reject=b;}); return {promise,resolve,reject}; };
+const context = {AGENT_PROVIDERS:[{id:'deepseek',baseURL:'deepseek'},{id:'openai',baseURL:'openai'}],AgentNetworkState:{openAIUnavailable:false},AgentKeyStore:{},agentModels:async()=>['deepseek-flash']};
+const network={};
+vm.runInNewContext(ts.transpileModule(fs.readFileSync('harmonyos/entry/src/main/ets/agent/AgentNetwork.ets','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{exports:network,require:()=>({http:{}})});
+context.agentServiceErrorMessage=network.agentServiceErrorMessage;
+vm.createContext(context);
+vm.runInContext(ts.transpileModule('class Fixture {'+methods+'} globalThis.Fixture=Fixture;', {compilerOptions:{target:ts.ScriptTarget.ES2020}}).outputText, context);
+function fixture(storage = new Map()) {
+ const ui=new context.Fixture();
+ Object.assign(ui,{agentConfigurationEpoch:0,agentKeyMutationBusy:false,agentStoreScene:false,agentProviderIndex:0,agentKeyInput:'test-key',agent:{cancel(){this.cancelled=true;},resetConversation(){},text:(_,en)=>en,zh:false}});
+ ui.agentPreferences=()=>({putSync:(k,v)=>storage.set(k,v),flush:async()=>{},getSync:(k,fallback)=>storage.has(k)?storage.get(k):fallback});
+ return ui;
+}
+(async()=>{
+ const storage=new Map();
+ let ui=fixture(storage); context.AgentKeyStore.read=async()=>'';
+ await ui.selectAgentProvider(0,false); assert.equal(ui.agentConsent,false);
+ ui.setAgentConsent(true);
+ ui=fixture(storage); await ui.selectAgentProvider(0,false); assert.equal(ui.agentConsent,true);
+ await ui.selectAgentProvider(1,false); assert.equal(ui.agentConsent,false);
+ ui.setAgentConsent(true); await ui.selectAgentProvider(0,false); assert.equal(ui.agentConsent,true);
+ ui.setAgentConsent(false); assert.equal(ui.agent.consent,false); assert.equal(ui.agent.cancelled,true);
+ ui=fixture(storage); await ui.selectAgentProvider(0,false); assert.equal(ui.agentConsent,false);
+ await ui.selectAgentProvider(1,false); assert.equal(ui.agentConsent,true);
+ ui.setAgentConsent(true,0);
+ const consentRemoval=pending(); context.AgentKeyStore.remove=()=>consentRemoval.promise;
+ await ui.selectAgentProvider(0,false); const removing=ui.deleteAgentKey();
+ await ui.selectAgentProvider(1,false); consentRemoval.resolve(); await removing;
+ assert.equal(ui.agentConsent,true); assert.equal(storage.get('consent.v1.deepseek'),false);
+ context.AgentKeyStore.remove=async()=>{throw Error('failed');}; await ui.deleteAgentKey();
+ assert.equal(storage.get('consent.v1.openai'),true);
+ console.log('PASS consent restore, provider isolation, revocation/cancellation, original-provider deletion and failed deletion');
+ ui=fixture();
+ await ui.selectAgentProvider(0,false);
+ assert.equal(ui.agentConfigurationBusy,false); assert.equal(ui.agentKey,'');
+ let load=pending(); context.AgentKeyStore.read=()=>load.promise;
+ const stale=ui.selectAgentProvider(0,false);
+ assert.equal(ui.agentConfigurationBusy,true);
+ context.AgentKeyStore.read=async()=> 'new-key';
+ context.agentModels=async()=>['gpt-current'];
+ await ui.selectAgentProvider(1,false); load.resolve('old-key'); await stale;
+ assert.equal(ui.agentProviderIndex,1); assert.equal(ui.agentKey,'new-key'); assert.equal(ui.agentModel,'gpt-current');
+ assert.equal(ui.agentConfigurationBusy,false);
+ context.agentModels=async()=>{throw Error('HTTP 401');};
+ await ui.selectAgentProvider(1,false); assert.match(ui.agentConfigurationError,/invalid or expired/); assert.equal(ui.agentConfigurationBusy,false);
+ context.agentModels=async()=>[]; await ui.selectAgentProvider(1,false);
+ assert.equal(ui.agentConfigurationError,'No chat models are available'); assert.equal(ui.agentModel,'');
+ context.AgentKeyStore.read=async()=>{throw Error('Secure credential storage failed');};
+ await ui.selectAgentProvider(0,false); assert.match(ui.agentConfigurationError,/Could not read/); assert.equal(ui.agentConfigurationBusy,false);
+ ui=fixture(); let write=pending(), writes=0;
+ context.AgentKeyStore.save=()=>{writes++;return write.promise;};
+ const save=ui.saveAgentKey(); await ui.saveAgentKey(); assert.equal(writes,1);
+ context.AgentKeyStore.read=async()=>'';
+ await ui.selectAgentProvider(1,false); ui.agentKeyInput='new-provider-input';
+ write.resolve(); await save;
+ assert.equal(ui.agentProviderIndex,1); assert.equal(ui.agentKeyInput,'new-provider-input'); assert.equal(ui.agentKeyMutationBusy,false);
+ ui=fixture(); write=pending(); context.AgentKeyStore.save=()=>write.promise;
+ const failed=ui.saveAgentKey(); await ui.selectAgentProvider(1,false); write.reject(Error('failed')); await failed;
+ assert.equal(ui.agentConfigurationError,''); assert.equal(ui.agentKeyMutationBusy,false);
+ ui=fixture(); const removal=pending(); context.AgentKeyStore.remove=()=>removal.promise;
+ const deletion=ui.deleteAgentKey(); await ui.selectAgentProvider(1,false); removal.resolve(); await deletion;
+ assert.equal(ui.agentProviderIndex,1); assert.equal(ui.agentKeyMutationBusy,false);
+ console.log('PASS missing key, loading, stale reads, model errors/empty list, secure storage failure, duplicate save and provider changes during save/delete');
+})().catch(e=>{console.error(e);process.exitCode=1;});
+
+// Keyboard submission must not erase a draft when the Agent rejects a send.
+const sendMethod=source.slice(source.indexOf('  private agentSend(): void {'),source.indexOf('  private agentDockY(): number {'));
+vm.runInContext(ts.transpileModule('class SendFixture {'+sendMethod+'} globalThis.SendFixture=SendFixture;', {compilerOptions:{target:ts.ScriptTarget.ES2020}}).outputText,context);
+const sender=new context.SendFixture(); let sent=[];
+Object.assign(sender,{agentStoreScene:false,agentRegionUnavailable:false,agentConfigurationBusy:false,agentKeyMutationBusy:false,agentKey:'test',agentConsent:true,agentModel:'model',agentInput:'keep my draft',agent:{busy:false,systemPrompt:'system',send:text=>sent.push(text)}});
+sender.context=()=>({applicationInfo:{debug:false}});
+for(const field of ['agentStoreScene','agentRegionUnavailable','agentConfigurationBusy','agentKeyMutationBusy']) {sender[field]=true;sender.agentSend();assert.equal(sender.agentInput,'keep my draft');sender[field]=false;}
+sender.agent.busy=true;sender.agentSend();assert.equal(sender.agentInput,'keep my draft');sender.agent.busy=false;
+sender.agent.systemPrompt='';sender.agentSend();assert.equal(sender.agentInput,'keep my draft');sender.agent.systemPrompt='system';
+assert.equal(sent.length,0);sender.agentSend();assert.deepEqual(sent,['keep my draft']);assert.equal(sender.agentInput,'');
+console.log('PASS keyboard-send guards preserve draft until service and Agent are ready');
+
+const heightMethod=source.slice(source.indexOf('  private agentTranscriptHeight():'),source.indexOf('  @Builder\n  private agentOverlay()'));
+vm.runInContext(ts.transpileModule('class HeightFixture {'+heightMethod+'} globalThis.HeightFixture=HeightFixture;',{compilerOptions:{target:ts.ScriptTarget.ES2020}}).outputText,context);
+const layout=new context.HeightFixture();Object.assign(layout,{areaHeight:800,safeBottom:20,agentKey:'key',agentConsent:true,agentConfigurationError:'',agentConfigurationBusy:false,agentKeyMutationBusy:false});
+assert.equal(layout.agentTranscriptHeight(),230);
+layout.agentConsent=false;layout.agentConfigurationError='invalid key';assert.equal(layout.agentTranscriptHeight(),70);
+layout.agentConfigurationBusy=true;assert.equal(layout.agentTranscriptHeight(),60);
+console.log('PASS transcript reserves space for consent, actionable errors and loading');

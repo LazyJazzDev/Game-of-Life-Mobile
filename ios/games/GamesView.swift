@@ -111,8 +111,8 @@ private final class GameMetalView: MTKView {
   }
 }
 
-// Conventional phones keep their entry orientation; Duo and iPad follow the
-// system window orientation, with layout derived from the current bounds.
+// Phones and closed foldables use upright portrait; iPad and fully open
+// foldables follow system orientation. Locked-page icons still follow gravity.
 private final class GameCanvasView: UIView {
   let metal = GameMetalView(frame: .zero, device: nil)
   private weak var lockedScene: UIWindowScene?
@@ -123,6 +123,7 @@ private final class GameCanvasView: UIView {
   private var controlExtentLimit: CGFloat?
   private var controlPixelSize: CGFloat?
   private var hasHinge = false
+  private var hingeExpanded = false
   private var controlOcclusions: [CGRect]?
   private weak var layoutScreen: UIScreen?
   private var layoutSmokeRows: [[String: Any]] = []
@@ -135,16 +136,11 @@ private final class GameCanvasView: UIView {
     addSubview(metal)
     if #available(iOS 27.1, *) {
       addInteraction(UIHingeInteraction { [weak self] _, update in
-        guard let self, update.hinge != nil else { return }
-        // Capability detection, not a device-name or screen-size heuristic.
-        // Keep this policy through the temporary nil update during migration.
-        if !self.hasHinge {
-          self.hasHinge = true
-          self.stopOrientationTracking()
-          GameAppDelegate.orientationMask = .all
-          self.window?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
-          self.metal.renderer.setGameIconRotation(0)
-        }
+        guard let self, let hinge = update.hinge else { return }
+        // Preserve the last known state during transient hierarchy migration.
+        self.hasHinge = true
+        self.hingeExpanded = hinge.status == .fullyOpen
+        self.applyOrientationPolicy()
         self.setNeedsLayout()
       })
     }
@@ -167,6 +163,12 @@ private final class GameCanvasView: UIView {
       metal.contentScaleFactor = screen.scale
     }
     metal.frame = bounds
+#if targetEnvironment(simulator)
+    if let value = ProcessInfo.processInfo.environment["LONGMARCH_CAPTURE_CELL_PIXELS"],
+      let pixels = Float(value), pixels.isFinite, pixels > 0 {
+      metal.renderer.setGameCaptureCellPixels(pixels)
+    }
+#endif
     if let window, bounds.height > 0 {
       // Read the window inset: this view deliberately ignores SwiftUI safe
       // areas so its own inset can be zero. Keep an extra finger-sized gap.
@@ -242,7 +244,7 @@ private final class GameCanvasView: UIView {
   override func didMoveToWindow() {
     super.didMoveToWindow()
     setNeedsLayout()
-    if hasHinge, window != nil,
+    if window != nil,
       ProcessInfo.processInfo.environment["LONGMARCH_SMOKE_ORIENTATION"] != nil
     {
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
@@ -251,25 +253,33 @@ private final class GameCanvasView: UIView {
     }
     if window == nil {
       stopOrientationTracking()
-    } else if lockedScene == nil, !hasHinge, traitCollection.userInterfaceIdiom == .phone,
+    } else {
+      applyOrientationPolicy()
+    }
+  }
+
+  private func applyOrientationPolicy() {
+    let rotates = traitCollection.userInterfaceIdiom == .pad || hingeExpanded
+    if rotates {
+      stopOrientationTracking()
+      GameAppDelegate.orientationMask = .all
+      window?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+      metal.renderer.setGameIconRotation(0)
+    } else if lockedScene == nil, traitCollection.userInterfaceIdiom == .phone,
       let scene = window?.windowScene
     {
-      entryOrientation = scene.interfaceOrientation
-      if entryOrientation == .unknown { entryOrientation = .portrait }
+      entryOrientation = .portrait
       lockedScene = scene
-      GameAppDelegate.orientationMask = mask(for: entryOrientation)
+      GameAppDelegate.orientationMask = .portrait
       scene.windows.first(where: { $0.isKeyWindow })?.rootViewController?
         .setNeedsUpdateOfSupportedInterfaceOrientations()
+      scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait))
       UIDevice.current.beginGeneratingDeviceOrientationNotifications()
       NotificationCenter.default.addObserver(
         self, selector: #selector(deviceDidRotate),
         name: UIDevice.orientationDidChangeNotification, object: nil)
       deviceDidRotate()
-      if ProcessInfo.processInfo.environment["LONGMARCH_SMOKE_ORIENTATION"] != nil {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
-          self?.checkOrientationLock()
-        }
-      }
+
     }
   }
 
@@ -283,15 +293,6 @@ private final class GameCanvasView: UIView {
     GameAppDelegate.orientationMask = GameAppDelegate.defaultOrientations
     scene.windows.first(where: { $0.isKeyWindow })?.rootViewController?
       .setNeedsUpdateOfSupportedInterfaceOrientations()
-  }
-
-  private func mask(for orientation: UIInterfaceOrientation) -> UIInterfaceOrientationMask {
-    switch orientation {
-    case .landscapeLeft: return .landscapeLeft
-    case .landscapeRight: return .landscapeRight
-    case .portraitUpsideDown: return .portraitUpsideDown
-    default: return .portrait
-    }
   }
 
   private func angle(for orientation: UIInterfaceOrientation) -> CGFloat {
@@ -315,6 +316,17 @@ private final class GameCanvasView: UIView {
   }
 
   private func updateIcons(for deviceOrientation: UIDeviceOrientation) {
+#if targetEnvironment(simulator)
+    // Store fixtures must not inherit the simulator's last sensor direction.
+    let environment = ProcessInfo.processInfo.environment
+    if environment["LONGMARCH_CAPTURE_CELL_PIXELS"] != nil || environment["GOL_STORE_SCENE"] != nil {
+      if iconAngle != 0 {
+        iconAngle = 0
+        metal.renderer.setGameIconRotation(0)
+      }
+      return
+    }
+#endif
     guard lockedScene != nil else { return }
     let upright: UIInterfaceOrientation
     switch deviceOrientation {
@@ -356,7 +368,8 @@ private final class GameCanvasView: UIView {
           .contains(.bottom) ?? false,
         "rotation_rejected": rejected,
         "rotation_error": rejection,
-        "foldable_policy": self.hasHinge,
+        "foldable_policy": self.hingeExpanded,
+        "interface_portrait": scene.interfaceOrientation == .portrait,
         "control_pixel_size": self.controlPixelSize ?? 0,
         "screen_scale": self.window?.screen.scale ?? 0,
         "interface_unchanged": scene.interfaceOrientation == before,
@@ -439,14 +452,14 @@ private struct PatternFile: Identifiable {
   var name: String { url.deletingPathExtension().lastPathComponent }
 }
 
-// On conventional iPhone, the game freezes the interface orientation for the lifetime of its page.
+// Conventional iPhone and closed foldables always use upright portrait.
 // Device orientation remains available to its icons without rotating the UIWindow.
-// Foldable phones follow system rotation. iPad rotates freely: the App Store requires all four orientations from apps
+// Fully open foldables follow system rotation. iPad rotates freely: the App Store requires all four orientations from apps
 // that support multitasking, and its layout follows the window's short edges.
 @MainActor
 final class GameAppDelegate: NSObject, UIApplicationDelegate {
   static let defaultOrientations: UIInterfaceOrientationMask =
-    UIDevice.current.userInterfaceIdiom == .pad ? .all : .allButUpsideDown
+    UIDevice.current.userInterfaceIdiom == .pad ? .all : .portrait
   static var orientationMask = defaultOrientations
 
   func application(
@@ -533,6 +546,14 @@ struct BuiltinPattern: Decodable, Identifiable {
 
 // Life patterns saved inside the app, listed before the system document picker.
 private enum PatternLibrary {
+  static var isStoreCapture: Bool {
+    #if targetEnvironment(simulator)
+      return ProcessInfo.processInfo.environment["LONGMARCH_CAPTURE_CELL_PIXELS"] != nil
+    #else
+      return false
+    #endif
+  }
+
   static var directory: URL {
     let directory = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
       .appendingPathComponent("Patterns", isDirectory: true)
@@ -541,6 +562,9 @@ private enum PatternLibrary {
   }
 
   static func files() -> [PatternFile] {
+    // Screenshot fixtures must not expose or depend on existing simulator saves.
+    // Leave those files intact; only the fixture's listing is empty.
+    if isStoreCapture { return [] }
     let urls =
       (try? FileManager.default.contentsOfDirectory(
         at: directory, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
@@ -607,6 +631,7 @@ private struct PatternLibraryView: View {
         .navigationDestination(for: String.self) { folder($0) }
     }
     .preferredColorScheme(.dark)
+    .statusBarHidden(PatternLibrary.isStoreCapture)
     .alert(
       "Replace Pattern?", isPresented: Binding(get: { replacing != nil }, set: { if !$0 { replacing = nil } })
     ) {
@@ -776,6 +801,20 @@ private struct DesktopGameView: UIViewRepresentable {
     private var smokePatternLoaded = false
     private var captureStarted = false
 
+    private func recordCaptureReady(_ panel: String = "canvas") {
+      #if targetEnvironment(simulator)
+      let env = ProcessInfo.processInfo.environment
+      guard let token = env["LONGMARCH_CAPTURE_TOKEN"], captureStarted else { return }
+      let proof: [String: Any] = ["token": token, "pattern": env["LONGMARCH_CAPTURE_PATTERN"] ?? "",
+        "panel": panel, "ready": true]
+      let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("store-capture-ready.json")
+      if let data = try? JSONSerialization.data(withJSONObject: proof, options: .sortedKeys) {
+        try? data.write(to: url, options: .atomic)
+      }
+      #endif
+    }
+
     func captureAfterFirstFrame() {
       guard !captureStarted,
         ProcessInfo.processInfo.environment["LONGMARCH_CAPTURE_PATTERN"] != nil
@@ -896,13 +935,38 @@ private struct DesktopGameView: UIViewRepresentable {
             self.error(message)
             guard message == nil, self.captureStarted else { return }
             let env = ProcessInfo.processInfo.environment
+            if let text = env["LONGMARCH_CAPTURE_CELL_PIXELS"], let pixels = Float(text), pixels > 0 {
+              self.view?.renderer.setGameCaptureCellPixels(pixels)
+            }
             if let text = env["LONGMARCH_CAPTURE_ZOOM"], let zoom = Double(text),
               zoom.isFinite, zoom > 0
             {
               self.view?.renderer.input(6, x: 0.5, y: 0.5, value: min(10, zoom))
             }
+            // Explicit live device exercise; frozen store scenes remain unchanged.
+            if env["LONGMARCH_LIVE_LIGHTNING"] == "1" {
+              self.view?.renderer.agentCommand("{\"action\":\"speed\",\"value\":3}") { [weak self] _ in
+                self?.view?.renderer.agentCommand("{\"action\":\"play\",\"value\":1}") { _ in }
+              }
+            }
             if let panel = env["LONGMARCH_CAPTURE_PANEL"], panel == "library" || panel == "save" {
               self.view?.renderer.requestFileAction(panel == "save" ? 2 : 1)
+            }
+            if let value = env["LONGMARCH_CAPTURE_STEPS_PER_FRAME"], let steps = Int32(value),
+              let valueFrames = env["LONGMARCH_CAPTURE_FRAMES"], let frames = Int32(valueFrames) {
+              self.view?.renderer.captureGameLightning(steps, frames: frames) { ok in
+                let proof: [String:Any] = ["ok":ok,"stepsPerFrame":steps,"frames":frames,
+                  "generation":Int(steps)*Int(frames),"finalFrameFirstGeneration":Int(steps)*(Int(frames)-1)+1,
+                  "frozenTemporalFrame":true]
+                let url=FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0]
+                  .appendingPathComponent("store-lightning-evidence.json")
+                if let data=try? JSONSerialization.data(withJSONObject:proof,options:.sortedKeys) {
+                  try? data.write(to:url,options:.atomic)
+                }
+                if ok { self.recordCaptureReady() }
+              }
+            } else if env["LONGMARCH_CAPTURE_PANEL"] == nil {
+              self.recordCaptureReady()
             }
           }
           return
@@ -925,7 +989,9 @@ private struct DesktopGameView: UIViewRepresentable {
       }
       controller.presentationController?.delegate = self
       library = controller
-      root.present(controller, animated: true)
+      root.present(controller, animated: true) { [weak self] in
+        self?.recordCaptureReady(action == 2 ? "save" : "library")
+      }
     }
 
     private func finishLibrary(_ next: @escaping () -> Void) {
@@ -1189,16 +1255,17 @@ struct GamesView: View {
                               width:bounds.width*geometry.size.width,height:bounds.height*geometry.size.height)
           let inset = 8 + agent.rulerInset*geometry.size.height
           if agentVisible {
-            VStack {
-              HStack { Spacer(); Button { agentVisible=false } label: { Image(systemName:"chevron.down").padding(10).background(.ultraThinMaterial,in:Circle()) } }
-              AgentPanel(agent:agent).frame(height:min(540,geometry.size.height*0.72))
-            }
+            AgentPanel(agent:agent, onCollapse: { agentVisible=false })
+            .frame(height:min(540,geometry.size.height*0.72))
             .frame(width:geometry.size.width-16)
             .position(x:geometry.size.width/2,y:geometry.size.height-min(540,geometry.size.height*0.72)/2-30)
           } else {
             AgentDockingView(canvas:canvas,inset:inset,top:$agentDockTop) {
               HStack(spacing:8) {
-                if agent.busy { ProgressView().tint(Color(red:0.61,green:0.84,blue:1)) }
+                if agent.busy {
+                  if agent.storeSceneEnabled { FrozenAgentProgress() }
+                  else { ProgressView().tint(Color(red:0.61,green:0.84,blue:1)) }
+                }
                 Button { agentVisible=true } label: {
                   HStack {
                     Text(agent.busy ? agent.progress : agent.outcome.isEmpty ? agent.text("让 Agent 帮你探索…","Explore with Agent…") : agent.outcome)
@@ -1216,6 +1283,23 @@ struct GamesView: View {
         }.ignoresSafeArea(.container)
       }
       .onAppear {
+        #if targetEnvironment(simulator)
+        if agent.regionReviewScene {
+          Task { @MainActor in
+            _ = await agent.checkOpenAIRegion()
+            agentVisible=true
+            let proof:[String:Any] = ["scenario":"mainland","simulatedStorefront":"CHN","decision":agent.openAIRegion.rawValue,"networkRequests":0,"fixture":true]
+            let path=FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0].appendingPathComponent("RegionReviewScene.json")
+            try? JSONSerialization.data(withJSONObject:proof,options:.prettyPrinted).write(to:path,options:.atomic)
+          }
+        }
+        if ProcessInfo.processInfo.environment["GOL_STORE_SCENE"] == "ai-glider" {
+          Task { @MainActor in
+            do { try await agent.prepareStoreScene(); agentVisible=true }
+            catch { self.error=error.localizedDescription }
+          }
+        }
+        #endif
         #if targetEnvironment(simulator) || GOL_AGENT_DIAGNOSTICS
           if let prompt=ProcessInfo.processInfo.environment["LONGMARCH_AGENT_SMOKE"] {
             UIApplication.shared.isIdleTimerDisabled=true

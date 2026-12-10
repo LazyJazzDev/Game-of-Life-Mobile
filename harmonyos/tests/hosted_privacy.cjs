@@ -15,7 +15,7 @@ const manager = {
   AppPrivacyType: { PRIVACY_AGREEMENT: 1 }, AppPrivacyResultType: { FULL_MODE_AGREED: 1 },
   getAppPrivacyMgmtInfo() { if (failQuery) throw Error('unavailable'); return { type, privacyInfo: links }; },
   getAppPrivacyResult: () => results,
-  requestAppPrivacyConsent: async () => {},
+  requestAppPrivacyConsent: async () => ({ results }),
   disableService() { results = []; }
 };
 const moduleExports = {};
@@ -23,7 +23,7 @@ const source = fs.readFileSync(path.join(__dirname, '../entry/src/main/ets/priva
 const output = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
 vm.runInNewContext(output, { exports: moduleExports, require(name) {
   if (name === '@kit.AppGalleryKit') return { privacyManager: manager };
-  if (name === '@kit.PerformanceAnalysisKit') return { hilog: { error() {} } };
+  if (name === '@kit.PerformanceAnalysisKit') return { hilog: { error() {}, info() {}, warn() {} } };
   if (name === '@kit.BasicServicesKit') return { commonEventManager: {
     createSubscriber: async () => ({}), subscribe(_, cb) { callback = cb; }, unsubscribe() {}
   } };

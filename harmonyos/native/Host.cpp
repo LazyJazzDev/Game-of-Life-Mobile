@@ -197,6 +197,8 @@ void Host::Resize() {
     game_->Resize(width_, height_);
     game_->SetBottomControlInset(bottom_inset_);
     game_->SetControlPixelSize(control_pixel_size_);
+    game_->SetTabletDevice(tablet_device_);
+    game_->SetCaptureCellPixels(capture_cell_pixels_);
     game_->SetCutoutInsets(cutout_insets_.x, cutout_insets_.y, cutout_insets_.z);
   }
 }
@@ -283,7 +285,13 @@ void Host::Execute(const std::string &json) {
     size_value_ = int(std::clamp(Number(c, "value", 64), 2.0, 256.0));
     game_->SetGridDimension(int(Number(c, "axis")), size_value_);
     dirty_ = true;
+  } else if (type == "captureLightning" && game_ && capture_cell_pixels_ > 0) {
+    if (!game_->CaptureLightning(uint32_t(Number(c, "value")), uint32_t(Number(c, "frames"))))
+      error_ = "Lightning capture failed";
+    dirty_ = true;
   } else if (type == "layout") {
+    tablet_device_ = c.HasMember("tablet") && c["tablet"].IsBool() && c["tablet"].GetBool();
+    capture_cell_pixels_ = float(std::clamp(Number(c, "captureCellPixels"), 0.0, 128.0));
     control_pixel_size_ = float(std::clamp(Number(c, "value"), 0.0, 512.0));
     cutout_insets_ = glm::clamp(glm::vec3{Number(c, "x"), Number(c, "y"), Number(c, "right")}, 0.0f, 0.25f);
     Resize();

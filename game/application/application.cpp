@@ -260,7 +260,23 @@ bool Application::OnRender() {
   if (!Check(bool(upload_context_), "Create frame commands"))
     return false;
   auto *context = upload_context_.Get();
-  if (!Check(PrepareScene(context), "Prepare GPU simulation"))
+  frame_iteration_seconds_ = 0;
+  if (hosted_ && MeasureFrameWork()) {
+    // Isolate simulation from UI uploads, mip/contrast work and drawing. The
+    // iteration phase is measured separately from rendering. Waiting at
+    // this boundary measures completed GPU work, not just command encoding.
+    rhi::ObjPtr<rhi::ICommandContext> simulation = queue_->CreateCommandContext();
+    const double start = grassland::GetTimeSeconds();
+    if (!simulation || !Check(PrepareSimulation(simulation.Get()), "Prepare GPU simulation"))
+      return false;
+    rhi::ObjPtr<rhi::ISubmissionToken> done = simulation->Submit();
+    if (!done || !Check(done->WaitHost(), "Measure completed iteration work"))
+      return false;
+    frame_iteration_seconds_ = grassland::GetTimeSeconds() - start;
+  } else if (!Check(PrepareSimulation(context), "Prepare GPU simulation")) {
+    return false;
+  }
+  if (!Check(PrepareScene(context), "Prepare GPU rendering"))
     return false;
   const bool use_second_frame = second_frame_alpha_ > 0.0f;
   if (use_second_frame && !RenderFrameTarget(context, second_frame_))
@@ -344,7 +360,8 @@ bool Application::RenderFrameTarget(rhi::ICommandContext *context, FrameTarget &
   if (!Check(draw_group_->BindResource(0, target.instance_buffer.Get()) &&
                  draw_group_->BindResource(1, global_uniform_buffer_.Get()) &&
                  draw_group_->BindResource(2, cell_storage_ ? cell_storage_.Get() : global_uniform_buffer_.Get()) &&
-                 draw_group_->BindResource(3, cell_mipmaps_ ? cell_mipmaps_.Get() : global_uniform_buffer_.Get()),
+                 draw_group_->BindResource(3, cell_mipmaps_ ? cell_mipmaps_.Get() : global_uniform_buffer_.Get()) &&
+                 draw_group_->BindResource(4, cell_temporal_ ? cell_temporal_.Get() : global_uniform_buffer_.Get()),
              "Bind scene resources"))
     return false;
   rhi::RenderingInfo rendering;

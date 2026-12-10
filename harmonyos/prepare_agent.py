@@ -2,8 +2,8 @@
 """Stage the same generic research runtime and tool contract as iOS. Never stage templates."""
 from pathlib import Path
 import json
-import re
 import shutil
+import os
 root = Path(__file__).resolve().parent.parent
 out = root / 'harmonyos/entry/src/main/resources/rawfile'
 for name in ('agent-tools.json', 'knowledge-sources.json'):
@@ -11,9 +11,14 @@ for name in ('agent-tools.json', 'knowledge-sources.json'):
 shutil.copytree(root / 'ios/agent/hashlife', out / 'hashlife', dirs_exist_ok=True)
 shutil.copy2(root / 'mobile/agent-research.js', out / 'agent-research.js')
 shutil.copy2(root / 'mobile/agent-preview.js', out / 'agent-preview.js')
-source = (root / 'ios/agent/LifeAgent.swift').read_text()
-prompt = re.search(r'history=\[\["role":"system","content":(".*?")\]\]', source).group(1)
-(out / 'agent-system.txt').write_text(json.loads(prompt))
+for language in ('en', 'zh'):
+    shutil.copy2(root / 'ios/agent' / f'agent-system-{language}.txt', out / f'agent-system-{language}.txt')
+(out / 'agent-system.txt').unlink(missing_ok=True)
+scene = out / 'store-agent-scene.json'
+if os.environ.get('BUILD_MODE', 'debug') == 'debug':
+    shutil.copy2(root / 'mobile/store-agent-scene.json', scene)
+else:
+    scene.unlink(missing_ok=True)
 # Credentials are provided by the user and stored with Asset Store.
 (out / 'AgentCredential.key').unlink(missing_ok=True)
 (out / 'research.html').write_text('''<!doctype html><meta charset="utf-8">

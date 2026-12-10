@@ -37,6 +37,9 @@ class DesktopGameSession {
   void SetCutoutInsets(float left, float top, float right);
   void SetControlExtentLimit(float height_fraction);
   void SetControlPixelSize(float pixels);
+  void SetTabletDevice(bool tablet);
+  void SetCaptureCellPixels(float pixels);
+  bool CaptureLightning(uint32_t steps_per_frame, uint32_t frames);
   void EnableNativeSizeControls();
   glm::ivec2 TakeSizeControlRequest();
   glm::vec4 SizeControlBounds(int axis) const;
